@@ -1,0 +1,4 @@
+# Keep the archived CSV and notebook bytes stable across operating systems.
+* -text
+*.pdf binary
+*.npz binary
