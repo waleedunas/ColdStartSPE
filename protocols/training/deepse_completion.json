@@ -1,0 +1,9 @@
+{
+  "jobs": 1458,
+  "predictions": 274914,
+  "mean_seed_errors": 91638,
+  "outputs": {
+    "predictions_all_seeds.csv": "d57e9b1cfa682997c3f70cbab1f891100ec4b9535a93344b4d7929827f3c5c46",
+    "mean_seed_issue_errors.csv": "477e269a1bd9fd95254a8e75a2f2d824470a5c1c6eaf2ae2976001a7098771eb"
+  }
+}

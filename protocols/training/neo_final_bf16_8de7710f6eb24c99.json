@@ -1,0 +1,28 @@
+{
+  "dataset": "NEO",
+  "dataset_sha256": "8d6b5c83806374f7f39db45a8919972a9b8867103f584264ff9a9006f1441891",
+  "manifest_sha256": "37e926ffe815f2f1ea85f9dfe4118864ea8663cd920b6f092048a033b2a50929",
+  "original_source_sha256": "441dedf8eff87fe0e74874c0e6157bd423c8df1b96367bc308be8d612034acd3",
+  "executed_source_sha256": "a24ee397ad068d074380267c294bcb5637ca7b5bae95a2766ad737d6aa777efe",
+  "backbone": "google-bert/bert-base-uncased",
+  "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+  "stage1_epochs": 3,
+  "ppo_epochs": 8,
+  "batch_size": 16,
+  "learning_rate": 3e-05,
+  "ppo_learning_rate": 0.0002,
+  "seed": 42,
+  "precision": "bf16",
+  "gpu": "NVIDIA L4",
+  "torch_version": "2.14.1+cu130",
+  "transformers_version": "5.22.1",
+  "history_grid": [
+    10,
+    25,
+    50,
+    100,
+    200
+  ],
+  "mixed_training_order": "target_then_source",
+  "phase": "neo_final_bf16_8de7710f6eb24c99"
+}

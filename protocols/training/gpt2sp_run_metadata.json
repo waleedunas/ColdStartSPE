@@ -1,0 +1,55 @@
+{
+  "model": "GPT2SP_Adapted",
+  "settings": {
+    "implementation": "GPT-2 last non-padding token + MLP regression head",
+    "backbone": "openai-community/gpt2",
+    "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "max_length": 128,
+    "batch": 16,
+    "epochs": 3,
+    "lr": 3e-05,
+    "weight_decay": 0.01,
+    "warmup_fraction": 0.1,
+    "loss": "weighted MAE (raw SP)",
+    "precision": "bf16",
+    "transformers": "4.51.3",
+    "version": "v2",
+    "padding": "trim_right_per_batch",
+    "tokenization": "cached",
+    "grad_scaler": "dynamic_for_fp16"
+  },
+  "environment": {
+    "python": "3.13.16",
+    "torch": "2.14.1+cu130",
+    "cuda": "13.0",
+    "gpu": "NVIDIA L4",
+    "numpy": "2.4.6",
+    "pandas": "2.2.3"
+  },
+  "inputs": {
+    "TAWOS": {
+      "data": "/content/drive/MyDrive/ColdStartSPE/data/processed/tawos_primary_candidate.csv",
+      "data_sha256": "0bee670aa664260985a790d49c3a14b7a77089ab84900c16aa0516506f4cdd98",
+      "manifest": "/content/drive/MyDrive/ColdStartSPE/configs/split_manifest.csv",
+      "manifest_sha256": "c61203d51cc88b733a072eae8b47cfc7a715443f8577a67a4da50c25f14702e4"
+    },
+    "NEO": {
+      "data": "/content/drive/MyDrive/ColdStartSPE/data/processed/neo_final_dataset.csv",
+      "data_sha256": "8d6b5c83806374f7f39db45a8919972a9b8867103f584264ff9a9006f1441891",
+      "manifest": "/content/drive/MyDrive/ColdStartSPE/configs/neo_split_manifest.csv",
+      "manifest_sha256": "37e926ffe815f2f1ea85f9dfe4118864ea8663cd920b6f092048a033b2a50929"
+    }
+  },
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "history": [
+    10,
+    25,
+    50,
+    100,
+    200
+  ]
+}

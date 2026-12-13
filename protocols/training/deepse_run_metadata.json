@@ -1,0 +1,55 @@
+{
+  "model": "DeepSE_Adapted",
+  "settings": {
+    "implementation": "LSTM mean pooling + shared-parameter recurrent highway depth 10 + linear regression",
+    "pretraining": "none; supervised-only adaptation",
+    "max_length": 128,
+    "vocab_limit": 20000,
+    "embedding_dim": 50,
+    "hidden_dim": 50,
+    "depth": 10,
+    "lstm_dropout": 0.2,
+    "highway_dropout": 0.5,
+    "batch": 100,
+    "epochs": 30,
+    "lr": 0.001,
+    "optimizer": "RMSprop",
+    "loss": "weighted MAE (raw SP)",
+    "precision": "float32",
+    "version": "v1"
+  },
+  "environment": {
+    "python": "3.13.16",
+    "torch": "2.14.1+cu130",
+    "cuda": "13.0",
+    "gpu": "Tesla T4",
+    "numpy": "2.4.6",
+    "pandas": "2.2.3"
+  },
+  "inputs": {
+    "TAWOS": {
+      "data": "/content/drive/MyDrive/ColdStartSPE/data/processed/tawos_primary_candidate.csv",
+      "data_sha256": "0bee670aa664260985a790d49c3a14b7a77089ab84900c16aa0516506f4cdd98",
+      "manifest": "/content/drive/MyDrive/ColdStartSPE/configs/split_manifest.csv",
+      "manifest_sha256": "c61203d51cc88b733a072eae8b47cfc7a715443f8577a67a4da50c25f14702e4"
+    },
+    "NEO": {
+      "data": "/content/drive/MyDrive/ColdStartSPE/data/processed/neo_final_dataset.csv",
+      "data_sha256": "8d6b5c83806374f7f39db45a8919972a9b8867103f584264ff9a9006f1441891",
+      "manifest": "/content/drive/MyDrive/ColdStartSPE/configs/neo_split_manifest.csv",
+      "manifest_sha256": "37e926ffe815f2f1ea85f9dfe4118864ea8663cd920b6f092048a033b2a50929"
+    }
+  },
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "history": [
+    10,
+    25,
+    50,
+    100,
+    200
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "scope": "final primary seven estimators; GPT2SP supplementary six TAWOS projects only",
+  "models": [
+    "Median",
+    "TFIDF_Ridge",
+    "TFIDF_SVR",
+    "Embedding_Ridge",
+    "BERT",
+    "SPERT",
+    "Deep-SE"
+  ],
+  "projects": 18,
+  "test_issues": 3394,
+  "configurations": 3402,
+  "transfer_comparisons": 2520,
+  "bootstrap_repetitions": 10000,
+  "bootstrap_seed": 42,
+  "original_six_bootstrap_draws_reproduced": true,
+  "primary": "within-curve simultaneous",
+  "aggregate_sensitivity": "envelope",
+  "project_sensitivity": "simultaneous across 140 conditions per metric",
+  "project_summary": "Bonferroni within dataset and metric",
+  "supplement": "/content/drive/MyDrive/ColdStartSPE/results/matched_eight_estimators_six_tawos_v1",
+  "existing_robustness": "original model coverage retained; no new training",
+  "inputs": {
+    "/content/drive/MyDrive/ColdStartSPE/results/reviewer_extension_v1/06_neural_extension/06D_revised_main_issue_errors.csv": "ccdfbed3254792ba3f82a736aee71ac3b451d8b0b45ccbd345deba3322d10854",
+    "/content/drive/MyDrive/ColdStartSPE/results/additional_estimators_v1/DeepSE_Adapted/0aed19d8632ea7eb/predictions_all_seeds.csv": "d57e9b1cfa682997c3f70cbab1f891100ec4b9535a93344b4d7929827f3c5c46",
+    "/content/drive/MyDrive/ColdStartSPE/results/matched_eight_estimators_six_tawos_v1/protocol.json": "a99516be29fbd4f46d5989ee1d397de4db7480c3a485249261ebb64ec6f51ee6",
+    "/content/drive/MyDrive/ColdStartSPE/configs/neo_split_manifest.csv": "37e926ffe815f2f1ea85f9dfe4118864ea8663cd920b6f092048a033b2a50929",
+    "/content/drive/MyDrive/ColdStartSPE/data/processed/neo_final_dataset.csv": "8d6b5c83806374f7f39db45a8919972a9b8867103f584264ff9a9006f1441891",
+    "/content/drive/MyDrive/ColdStartSPE/configs/split_manifest.csv": "c61203d51cc88b733a072eae8b47cfc7a715443f8577a67a4da50c25f14702e4",
+    "/content/drive/MyDrive/ColdStartSPE/data/processed/tawos_primary_candidate.csv": "0bee670aa664260985a790d49c3a14b7a77089ab84900c16aa0516506f4cdd98",
+    "/content/drive/MyDrive/ColdStartSPE/results/reviewer_extension_v1/06_neural_extension/06D_research_questions/RQ2_secondary_metrics.csv": "4d0846360c42b315ce5bef15c4c362fcb021060e013758f8ac0dfd091e917123"
+  },
+  "outputs": {
+    "main_project_metrics.csv": "4cd6d3158735ae2810cdadc38a4e0c089eb9996bb62b60e3c957032f9ecb690a",
+    "main_project_transfer_gains.csv": "dad417092e5bf20470888c50d1867ad6fda9beffbc0920aef1a21f27c5d26df0",
+    "main_inference.csv": "b17aef58dc21b167d006bc12a5facd3a6a5c0103c36980f8c4b49f003ff55b89",
+    "main_boundaries.csv": "fa483e685818f86a07f4edf8577607ba06ba5f1e34ffdd028f823dbeb7310c58",
+    "main_adjusted_project_summary.csv": "a18bd0a4e9d9832dfcb5fadde0fbeb559c9b278f2c9065732e1a56dce48ab8ed",
+    "main_local_learning.csv": "3166678502184bcf73c3c4ca6d8512ae75e3d38de8a21f1e7de64cdb6d51e56a",
+    "main_estimator_summary.csv": "dfba55fafa4d717c57f281116529fe0466dbf795e94c7d56c6d7d74928842999",
+    "main_compatibility.csv": "315cf099c12486c0a043653f08df616b5a704f886bc7c8623f66c2b346c0a639",
+    "main_compatibility_correlations.csv": "80c35b8b32fa182bfc061d76356a96ac4ac3b7cda129acae84297bfebdea94f6",
+    "main_margin_sensitivity.csv": "9c868fee841d7a4d40949dbe4bbea52a1da4ee29d437ce496a2f1aa4ec279b8a",
+    "main_margin_boundaries.csv": "87de5541199cef0624efc0a8668cb9a362042eccd2831411b9be50226168925a",
+    "NEO_bootstrap.npz": "f40974bdfe9b3cc5e7766cb56420e148aa869a106d68fb56f0838422afc5cd9e",
+    "TAWOS_bootstrap.npz": "d39513909fd7bedfa2353b2ad1e0e5276daa9f3a9d5c126c8434b8bece2c60e9"
+  }
+}

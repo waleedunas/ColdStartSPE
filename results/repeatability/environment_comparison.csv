@@ -1,0 +1,12 @@
+component,canonical,alternative,identical
+python,3.13.16,3.13.18,False
+platform,Linux-6.6.159+-x86_64-with-glibc2.39,Linux-6.6.159+-x86_64-with-glibc2.39,True
+numpy,2.4.6,2.4.6,True
+pandas,2.2.3,2.2.3,True
+scipy,1.16.3,1.16.3,True
+sklearn,1.6.1,1.6.1,True
+numerical_threads,1,1,True
+seed,42,42,True
+original_source_sha256,200bffeb5de4d227c64b95b997c6ff89801769b970e334bbb3bec85144524b90,200bffeb5de4d227c64b95b997c6ff89801769b970e334bbb3bec85144524b90,True
+mixed_training_order,"{'TAWOS': 'source_then_target', 'NEO': 'target_then_source'}","{'TAWOS': 'source_then_target', 'NEO': 'target_then_source'}",True
+input_files,"{'TAWOS': {'data': '0bee670aa664260985a790d49c3a14b7a77089ab84900c16aa0516506f4cdd98', 'manifest': 'c61203d51cc88b733a072eae8b47cfc7a715443f8577a67a4da50c25f14702e4', 'embeddings': '13d3edc2ce26873e94f4920b15a376a32b4d5e39031e34394a7c8bc0d1c5ca19', 'original_predictions': '1f3d8a083ff975fd5b5dfabb8ef0acad2a72e8c42196730917f1a3699047da95'}, 'NEO': {'data': '8d6b5c83806374f7f39db45a8919972a9b8867103f584264ff9a9006f1441891', 'manifest': '37e926ffe815f2f1ea85f9dfe4118864ea8663cd920b6f092048a033b2a50929', 'embeddings': '3923ce3d4f37d86f66e5205b70a1d6571855f6c223d0ad5c69105592a0b45b9b', 'original_predictions': 'b075f360a653779e0bfcc182e41a375fc9ffbd7e36298bcfe8b7434d860a4839'}}","{'TAWOS': {'data': '0bee670aa664260985a790d49c3a14b7a77089ab84900c16aa0516506f4cdd98', 'manifest': 'c61203d51cc88b733a072eae8b47cfc7a715443f8577a67a4da50c25f14702e4', 'embeddings': '13d3edc2ce26873e94f4920b15a376a32b4d5e39031e34394a7c8bc0d1c5ca19', 'original_predictions': '1f3d8a083ff975fd5b5dfabb8ef0acad2a72e8c42196730917f1a3699047da95'}, 'NEO': {'data': '8d6b5c83806374f7f39db45a8919972a9b8867103f584264ff9a9006f1441891', 'manifest': '37e926ffe815f2f1ea85f9dfe4118864ea8663cd920b6f092048a033b2a50929', 'embeddings': '3923ce3d4f37d86f66e5205b70a1d6571855f6c223d0ad5c69105592a0b45b9b', 'original_predictions': 'b075f360a653779e0bfcc182e41a375fc9ffbd7e36298bcfe8b7434d860a4839'}}",True

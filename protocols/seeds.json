@@ -1,0 +1,26 @@
+{
+  "absolute_margin_story_points": 0.1,
+  "aggregation": "mean_absolute_error_across_fixed_seeds",
+  "classifications": "descriptive_not_inferential",
+  "original_results_overwritten": false,
+  "output_sha256": {
+    "06C_seed42_comparison.csv": "4a3cafc1de92148fd861e258984d31dfec63b3f848dd786a0fb80d0a7334dce5",
+    "06C_seed42_comparison_summary.csv": "5cdce48c99efd354f817684d69cfff863039ed555d861318eb692fdde5f5f67c",
+    "06C_seed_averaged_issue_errors.csv": "484aa21cc88cde7564cc7139b270514849fe4e41c2f71983d89987b940b235d0",
+    "06C_seed_averaged_metrics.csv": "4e3ee2ffb7b70040425e7ff51f8bdf28128acc203ff247b350ed8a78f06c8ea2",
+    "06C_seed_averaged_transfer_gains.csv": "86256e86eb38d1e870123cfca7e3559aaacc322800f0821fef55eb8ad5745ab5",
+    "06C_seed_metrics.csv": "d07d9f238b7efd34f6f99bc826db282fb7b5a4bd4d7a3295b7a0fb2041be6c1a",
+    "06C_seed_sensitivity.csv": "82509969d71f2fe80e4df48d78021d4354a92c78cf746f62531048bfd810664b",
+    "06C_seed_sensitivity_summary.csv": "02f94c2dd5a195e04111ca42710334a739862d99a9cae49a2b61494856944c95",
+    "06C_seed_transfer_gains.csv": "a7606989e8b4fb457c05fdc90f47a84cf3fa3549b31d37a745936446d9841957"
+  },
+  "prediction_ensemble": false,
+  "relative_margin_percent": 5.0,
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "source_sha256": "1946d4dd2629e0cc0e5ace087ca605ea91bff2df7dca9c720d635bf9b5204c78",
+  "undefined_relative_gain": "local_only_mae_equals_zero"
+}

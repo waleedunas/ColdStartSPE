@@ -1,0 +1,22 @@
+{
+  "analysis": "prospective_rolling_origin",
+  "role": "secondary_sensitivity",
+  "seed": 42,
+  "history_grid": [
+    10,
+    25,
+    50,
+    100,
+    200
+  ],
+  "minimum_test_size": 100,
+  "fixed_source_budget": 2000,
+  "origin": "timestamp_of_nth_eligible_target_issue",
+  "local_history": "first_n_eligible_issues",
+  "source_cutoff": "strictly_before_origin",
+  "test_policy": "next_100_future_issues_with_ties",
+  "duplicate_policy": "exclude_training_records_matching_test_hash",
+  "local_duplicate_policy": "mark_ineligible_if_exact_n_not_preserved",
+  "fixed_source_allocation": "project_balanced",
+  "status": "feasibility_only"
+}

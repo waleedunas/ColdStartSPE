@@ -1,0 +1,82 @@
+{
+  "formal_population_power_claim": false,
+  "margin_sensitivity": {
+    "aggregate_methods": [
+      "simultaneous",
+      "envelope"
+    ],
+    "exploratory_sensitivity_analysis": true,
+    "margins": {
+      "absolute": [
+        0.05,
+        0.1,
+        0.25
+      ],
+      "relative": [
+        2.5,
+        5.0,
+        10.0
+      ]
+    },
+    "models_retrained": 0,
+    "original_margins_retained": true,
+    "project_methods": [
+      "simultaneous",
+      "projectwide"
+    ],
+    "project_summary_method": "adjusted",
+    "recompute_intervals": false,
+    "select_margin_by_results": false
+  },
+  "mde": {
+    "bootstrap_repetitions": 10000,
+    "conditional_on_existing_estimators": true,
+    "crossover_pattern": {
+      "negative_budgets": [
+        50,
+        100,
+        200
+      ],
+      "positive_budgets": [
+        10,
+        25
+      ]
+    },
+    "formal_population_power_claim": false,
+    "method": "bootstrap_location_shift_sensitivity",
+    "models_retrained": 0,
+    "primary_inference": "simultaneous",
+    "sampling_error": "bootstrap_estimate_minus_observed_estimate",
+    "scenarios": [
+      "individual_positive",
+      "individual_negative",
+      "persistent_positive",
+      "persistent_negative",
+      "positive_to_negative_crossover"
+    ],
+    "target_detection_probability": 0.8,
+    "uncertainty_radius": "fixed_canonical_curve_radius"
+  },
+  "mde_radius": "fixed_revised_simultaneous_curve_radius",
+  "mde_threshold_method": "empirical_order_statistic_strict_detection",
+  "models_retrained": 0,
+  "neural_seeds": [
+    42,
+    43,
+    44
+  ],
+  "original_results_overwritten": false,
+  "output_sha256": {
+    "06D2D_aggregate_margin_boundaries.csv": "a4cad8e025544b2c12602448fe387321c5f56a42c4bf09c6d363aadbc60fcee5",
+    "06D2D_aggregate_margin_conditions.csv": "a87aea597b34197f9bad75f4a8c4bfebf9748f8e1097a8a0c9a5cac712a91c33",
+    "06D2D_condition_mde.csv": "69311daf4145b0900d4a466a0b970d791a2bd1ebde8c9dfb166034370ba3e687",
+    "06D2D_condition_mde_summary.csv": "2fbda87a40a5183f4f8e4996b4d15c8afd81b5f7963050d9211d59c33cff3b90",
+    "06D2D_crossover_audit.csv": "cd6a87d437848fc04a020c18d577fede6c0ba1e337711fcfa95fc33447970f5f",
+    "06D2D_curve_mde.csv": "df8853cafb2e88fa0f925467a80275126dcea2c6911b760ec8bd3a1f0f62eeb0",
+    "06D2D_curve_mde_summary.csv": "47e04a2729cc052a7aee27a13bba9db716f604e0f4953527de1290ce87ccab32",
+    "06D2D_interval_precision.csv": "a65e58e93ce0813191bf43d120fe9924c71994fca1d68487e447c17b8957e6cb",
+    "06D2D_project_margin_boundaries.csv": "8b1e4c1092b33662a9030f90e71ec03c2036c67a77552afb2e8fd6a0f8bed69f",
+    "06D2D_project_margin_conditions.csv": "298be03103918c22b60714303c356aa2265ebff7b8f59a0a4f427b7f7cbfb955",
+    "06D2D_project_summary_margins.csv": "bcdc1cac33eb99e3cba9ec47e26af82099742e15256c61ef5282a15906a03dcb"
+  }
+}

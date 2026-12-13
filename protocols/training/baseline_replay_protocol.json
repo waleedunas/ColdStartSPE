@@ -1,0 +1,23 @@
+{
+  "seed": 42,
+  "history_sizes": [
+    10,
+    200
+  ],
+  "models": [
+    "Median",
+    "TFIDF_Ridge",
+    "TFIDF_SVR",
+    "Embedding_Ridge"
+  ],
+  "source_budget": 2000,
+  "absolute_tolerance": 1e-05,
+  "relative_tolerance": 1e-05,
+  "sklearn_version": "1.6.1",
+  "numpy_version": "2.4.6",
+  "purpose": "prediction_reproducibility",
+  "training_order_variants": [
+    "target_then_source",
+    "source_then_target"
+  ]
+}

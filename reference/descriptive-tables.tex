@@ -1,0 +1,115 @@
+% Tables from the manuscript. Requires booktabs, tabularx and natbib.
+% Table 1
+\begin{table*}[tbp]
+\centering
+\caption{How selected studies use historical data and how their comparisons relate to our research questions.}
+\label{tab:prior-work}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.26\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Study & Main comparison or approach & Relevance to this study \\
+\midrule
+\citet{minku2014crosscompany} & Use cross-company effort data to reduce the need for local observations. & Motivates the use of external data when local estimates are scarce. \\
+\citet{turhan2013mixedproject_review} & Combine local and external examples for defect prediction. & This provides an earlier example of mixed training with limited local data. \\
+\citet{porru2016estimating} & Study how prediction accuracy changes with the amount of issue history. & Local learning provides the reference for measuring the additional benefit of external issues. \\
+\citet{choetkiertikul2019deepse}, \citet{fu2023gpt2sp} & Evaluate neural estimators within and across projects. & Training on other projects alone addresses the case where no local labels are used. \\
+\citet{atoum2024smalldata}, \citet{khan2026comparative} & Use pretrained embeddings or comparative effort judgments. & These approaches offer other ways to use limited local evidence. \\
+\citet{shetty2026llms}, \citet{maha2026rag} & Use prompting or retrieve examples to guide estimation. & These approaches provide context for prediction. We use external labeled issues during training. \\
+\citet{tawosi2024gpt2spreplication} & Revisit the evaluation of GPT2SP. & Corrections to reported performance motivate checks using individual predictions. \\
+\citet{tawosi2023replication} & Add earlier external issues to a fixed local training partition for Deep-SE. & This comparison measures the benefit of external data at one level of local history per project. \\
+\midrule
+\textbf{This study} & Compare mixed and local-only training at 10, 25, 50, 100, and 200 local labels. & We examine when external data help or hurt and whether the evidence supports a common stopping point across projects and estimators. \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+% Table 3
+\begin{table}[tbp]
+    \centering
+    \caption{Primary experimental configurations
+    evaluated for each eligible target project and
+    estimator.}
+    \label{tab:configuration}
+    \small
+    \begin{tabularx}{\linewidth}{@{}lXcr@{}}
+        \toprule
+        \textbf{Regime} &
+        \textbf{Source budget} &
+        \textbf{Local budget} &
+        \textbf{Configs.} \\
+        \midrule
+        SO
+            & All admissible & 0 & 1 \\
+        SO
+            & Fixed (2,000) & 0 & 1 \\
+        LO
+            & None & $\mathcal{N}$ & 5 \\
+        MIX
+            & All admissible & $\mathcal{N}$ & 5 \\
+        MIX
+            & Fixed (2,000) & $\mathcal{N}$ & 5 \\
+        MIX-BAL
+            & All admissible & $\mathcal{N}$ & 5 \\
+        MIX-BAL
+            & Fixed (2,000) & $\mathcal{N}$ & 5 \\
+        \midrule
+        \multicolumn{3}{@{}l}{Total per project--estimator
+        combination} & 27 \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+% Table 4
+\begin{table}[tbp]
+    \centering
+    \caption{Estimation configurations and principal
+    implementation settings.}
+    \label{tab:estimator-settings}
+    \small
+    \begin{tabularx}{\linewidth}{@{}lXX@{}}
+        \toprule
+        \textbf{Estimator} &
+        \textbf{Representation} &
+        \textbf{Principal settings} \\
+        \midrule
+
+        Median &
+        Training-label distribution &
+        Weighted empirical median \\
+
+        TF--IDF Ridge &
+        Unigrams and bigrams, up to 20,000 features &
+        $\alpha=1.0$; LSQR \\
+
+        TF--IDF SVR &
+        Unigrams and bigrams, up to 20,000 features &
+        $C=1.0$; $\epsilon=0.1$;
+        up to 20,000 iterations \\
+
+        Embedding Ridge &
+        Frozen MiniLM; 384 dimensions &
+        $\alpha=1.0$; LSQR \\
+
+        BERT &
+        Fine-tuned BERT &
+        3 epochs; batch size 16;
+        learning rate $3\times10^{-5}$ \\
+
+        SPERT &
+        BERT representation and
+        BERT prediction &
+        8 epochs; batch size 256;
+        learning rate $2\times10^{-4}$ \\
+
+        Deep-SE (adapted) &
+        LSTM and highway layers &
+        30 epochs; batch size 100; RMSprop, $10^{-3}$ \\
+        \midrule
+GPT2SP (adapted) &
+        GPT-2 and regression head &
+        3 epochs; batch size 16; AdamW, $3\times10^{-5}$ \\
+
+        \bottomrule
+    \end{tabularx}
+\end{table}

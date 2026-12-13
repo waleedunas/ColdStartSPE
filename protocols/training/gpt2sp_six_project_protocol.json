@@ -1,0 +1,52 @@
+{
+  "source_run": "6c54857022cc1c7f",
+  "subset": [
+    [
+      "TAWOS",
+      "11"
+    ],
+    [
+      "TAWOS",
+      "12"
+    ],
+    [
+      "TAWOS",
+      "13"
+    ],
+    [
+      "TAWOS",
+      "27"
+    ],
+    [
+      "TAWOS",
+      "28"
+    ],
+    [
+      "TAWOS",
+      "3"
+    ]
+  ],
+  "selection": "six complete TAWOS projects from computationally limited run; nonrandom",
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "bootstrap_repetitions": 10000,
+  "bootstrap_seed": 42,
+  "relative_margin": 5.0,
+  "absolute_margin": 0.1,
+  "aggregate_primary": "envelope",
+  "project_primary": "simultaneous",
+  "projectwide_scope": "GPT2SP only, 20 conditions; not across eight estimators",
+  "seed_aggregation": "mean absolute error per issue",
+  "hashes": {
+    "predictions_all_seeds.csv": "23cda7c3a6423d59595fa34e958b8fdd0c21be66648e18cc521ae8175c3e6712",
+    "issue_mean_errors.csv": "2035be2afb48bbc4020fca682d332074948e80a70ed75e1e440232ca092ab759",
+    "project_mae.csv": "b289016e9fec8626e5896a332d15c45683f16bb287bf4118598e2579ce48f2a6",
+    "median_accuracy.csv": "10c34898d132b23856e7ce95e6fbbdcdbc7e736e63ae58269699d054e76d5431",
+    "transfer_inference.csv": "acfb0e55ba0d27f0d3133dfaf06511b323b1c7d1cd27187a0b73a77f9f1aef4c",
+    "transfer_boundaries.csv": "c8920088548235d7965a1d6a113494d8e4c415d16e61b86a42435a95d2493cfa",
+    "bootstrap_draws.npz": "9d502f4bc51cb5ae3b5388024df72ec3e6f3a3a41260c73d454299a95cf4c21b"
+  }
+}

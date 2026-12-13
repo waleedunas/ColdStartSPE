@@ -1,0 +1,13 @@
+{
+  "model": "sentence-transformers/all-MiniLM-L6-v2",
+  "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+  "fingerprint": "5804d7637d656d3a833990593bff93efe66791db8db07012664b467a62bbc5cc",
+  "records": 4577,
+  "dimensions": 384,
+  "normalize_embeddings": true,
+  "max_seq_length": 256,
+  "device": "cuda",
+  "sentence_transformers_version": "5.7.0",
+  "transformers_version": "5.22.1",
+  "torch_version": "2.14.1+cu130"
+}

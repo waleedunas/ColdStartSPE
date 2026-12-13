@@ -1,0 +1,35 @@
+{
+  "dataset": "NEO",
+  "role": "secondary_validation",
+  "collection_plan_size": 10785,
+  "retained_records": 4577,
+  "seed": 42,
+  "history_grid": [
+    10,
+    25,
+    50,
+    100,
+    200
+  ],
+  "fixed_source_budget": 2000,
+  "test_fraction": 0.2,
+  "minimum_test_size": 100,
+  "primary_metric": "MAE",
+  "relative_practical_margin_pct": 5.0,
+  "absolute_practical_margin": 0.1,
+  "regimes": [
+    "SO",
+    "LO",
+    "MIX",
+    "MIX-BAL"
+  ],
+  "temporal_field": "effective_estimation_date",
+  "target_projects": [
+    278964,
+    2670515,
+    10171270,
+    10171280,
+    21149814,
+    28847821
+  ]
+}

@@ -1,0 +1,4 @@
+dataset,project_id,metric,median_gain_original,adjusted_class_original,median_gain_revised,adjusted_class_revised,adjusted_class_changed
+NEO,21149814,relative,-12.59760223694026,inconclusive,-13.57518934799833,negative,True
+TAWOS,12,relative,-0.9946911304491444,inconclusive,-0.464480421289885,negligible,True
+TAWOS,28,relative,3.3236946117495347,inconclusive,2.8288666084331098,negligible,True

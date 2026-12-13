@@ -1,0 +1,21 @@
+{
+  "seed": 42,
+  "bootstrap_repetitions": 10000,
+  "bootstrap_unit": "whole_project_trajectory",
+  "aggregation": "median_project_effect",
+  "confidence_level": 0.95,
+  "simultaneous_method": "max_absolute_deviation_within_curve",
+  "relative_margin_pct": 5.0,
+  "absolute_margin": 0.1,
+  "history_grid": [
+    10,
+    25,
+    50,
+    100,
+    200
+  ],
+  "within_project_issue_resampling": false,
+  "undefined_relative_policy": "withhold_incomplete_curve_inference",
+  "fixed_budget_policy": "common_full_grid_projects_only",
+  "single_project_policy": "descriptive_only"
+}

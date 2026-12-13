@@ -1,0 +1,47 @@
+{
+  "projects": [
+    "11",
+    "12",
+    "13",
+    "27",
+    "28",
+    "3"
+  ],
+  "selection": "nonrandom complete GPT2SP TAWOS projects; supplementary only",
+  "models": [
+    "Median",
+    "TFIDF_Ridge",
+    "TFIDF_SVR",
+    "Embedding_Ridge",
+    "BERT",
+    "SPERT",
+    "Deep-SE",
+    "GPT2SP"
+  ],
+  "test_issues": 1463,
+  "seed_aggregation": "mean absolute error per issue; classical deterministic",
+  "bootstrap_seed": 42,
+  "bootstrap_repetitions": 10000,
+  "relative_margin": 5.0,
+  "absolute_margin": 0.1,
+  "aggregate_method": "envelope",
+  "project_primary": "simultaneous",
+  "project_sensitivity": "simultaneous across 160 conditions per metric",
+  "contrast": "exploratory median paired project gain differences, simultaneous over 140 comparisons per metric, zero margin",
+  "inputs": {
+    "/content/drive/MyDrive/ColdStartSPE/results/reviewer_extension_v1/06_neural_extension/06D_revised_main_issue_errors.csv": "ccdfbed3254792ba3f82a736aee71ac3b451d8b0b45ccbd345deba3322d10854",
+    "/content/drive/MyDrive/ColdStartSPE/results/additional_estimators_v1/DeepSE_Adapted/0aed19d8632ea7eb/predictions_all_seeds.csv": "d57e9b1cfa682997c3f70cbab1f891100ec4b9535a93344b4d7929827f3c5c46",
+    "/content/drive/MyDrive/ColdStartSPE/results/additional_estimators_v2/GPT2SP_Adapted/6c54857022cc1c7f/supplementary_six_projects_v1/predictions_all_seeds.csv": "23cda7c3a6423d59595fa34e958b8fdd0c21be66648e18cc521ae8175c3e6712",
+    "/content/drive/MyDrive/ColdStartSPE/configs/split_manifest.csv": "c61203d51cc88b733a072eae8b47cfc7a715443f8577a67a4da50c25f14702e4",
+    "/content/drive/MyDrive/ColdStartSPE/data/processed/tawos_primary_candidate.csv": "0bee670aa664260985a790d49c3a14b7a77089ab84900c16aa0516506f4cdd98"
+  },
+  "outputs": {
+    "matched_project_mae.csv": "ac8670b8a24c220a1dd0ef6e492597279aa64978aa801cc3f8ba9d9991f13212",
+    "matched_median_accuracy.csv": "38ccf99cd4d4d6e0d93cb852a9adeeefeb9ed488f0a0dd1f013a2172248b7f88",
+    "matched_transfer_summary.csv": "56b8d38d29c06763f599d63a4ed40e7ef0e1a2a6f08d03510bdb7181b102e809",
+    "matched_transfer_inference.csv": "2e1888a10c7a155726757a8e15ac60d5be0c382d6039d60d94d98acfef1f3812",
+    "matched_transfer_boundaries.csv": "8659f4326aa0c17195b6143de27cbd1f5a673c93d2cb099af6a9510ce3ca8d61",
+    "gpt2sp_paired_gain_contrasts.csv": "e3542af7e5044644a24bad8dfc362fa8de5ed02115ce9b50c51e4bda225d719e",
+    "matched_bootstrap_draws.npz": "af636d30dfdf8e9c0e7dde0f91c2e6703cc8450a98d8c4e0ec3929deb7fb7787"
+  }
+}

@@ -1,0 +1,14 @@
+{
+    "stage1_epochs": 3,
+    "ppo_epochs": 8,
+    "batch_size": 16,
+    "learning_rate": 3e-05,
+    "ppo_learning_rate": 0.0002,
+    "seed": 42,
+    "selection_metric": "median_project_mae",
+    "validation_projects": [
+        27,
+        36,
+        28
+    ]
+}

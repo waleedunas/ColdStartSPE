@@ -1,0 +1,15 @@
+{
+  "main_run": "caf0ffcdc4cf72d8",
+  "alignment_run": "dd7cfc84ddc3627f",
+  "seed": 42,
+  "bootstrap_repetitions": 10000,
+  "relative_margin_pct": 5.0,
+  "absolute_margin": 0.1,
+  "recent_bootstrap": "paired_projects_and_test_issues",
+  "rolling_bootstrap": "whole_project_trajectory",
+  "matched_original_aligned_draws": true,
+  "simultaneous_method": "maximum_absolute_deviation",
+  "relative_missing_policy": "withhold_incomplete_curve_inference",
+  "single_project_policy": "descriptive_only",
+  "original_results_overwritten": false
+}
