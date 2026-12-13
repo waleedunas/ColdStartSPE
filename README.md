@@ -1,6 +1,6 @@
 # ColdStartSPE
 
-Replication materials for *Characterizing Cross-Project Transfer Boundaries in Automated Story Point Estimation*, by Waleed Younas, Jing Zhao and Tahreem Iqbal. Version 1.0.0.
+Replication materials for *Characterizing Cross-Project Transfer Boundaries in Automated Story Point Estimation*, Version 1.0.0.
 
 The study measures what adding external project data contributes to story point estimates as a target team accumulates 10, 25, 50, 100 or 200 local labels. The primary analysis covers seven estimators on 12 TAWOS and six NeoDataset target projects. The separate GPT2SP comparison matches eight estimators on six TAWOS projects.
 
