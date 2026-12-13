@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+reproduced/
+bootstrap/*.npz
+inputs/
+data/raw/
+data/processed/
+.env
