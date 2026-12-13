@@ -1,0 +1,149 @@
+[
+  {
+    "notebook_index": 19,
+    "execution_count": null,
+    "lines": 115,
+    "sha256": "db0c9b42d7586e545ec8b5e83be4aabbff8735d1c152ab737f1ba89d44975f74",
+    "matched_keywords": [
+      "TfidfVectorizer"
+    ]
+  },
+  {
+    "notebook_index": 22,
+    "execution_count": null,
+    "lines": 114,
+    "sha256": "fa5b8aeda73edd877bcd6c6471f8da1c53c2054a96086c9fcd12d6286f36b71a",
+    "matched_keywords": [
+      "split_manifest.csv",
+      "source_budget_audit.csv"
+    ]
+  },
+  {
+    "notebook_index": 23,
+    "execution_count": null,
+    "lines": 143,
+    "sha256": "2d47b82c80308fe0eca237724ceebc347caefc8c705aee1fd3ceb5a0c1295b5b",
+    "matched_keywords": [
+      "controlled_predictions.csv",
+      "controlled_results.csv",
+      "split_manifest.csv",
+      "def weighted_median",
+      "def get_split",
+      "TfidfVectorizer"
+    ]
+  },
+  {
+    "notebook_index": 24,
+    "execution_count": null,
+    "lines": 65,
+    "sha256": "d441dc8a571b4b3b336da0da6b0c9aa8d82136d24ddd461ee3935873d86a98e9",
+    "matched_keywords": [
+      "controlled_results.csv"
+    ]
+  },
+  {
+    "notebook_index": 25,
+    "execution_count": null,
+    "lines": 116,
+    "sha256": "e687a6d2d429294036e5aa7a15630d195f871e0a502f9c0557aa10bd8880d695",
+    "matched_keywords": [
+      "svr_predictions.csv",
+      "svr_results.csv",
+      "TfidfVectorizer",
+      "LinearSVR"
+    ]
+  },
+  {
+    "notebook_index": 28,
+    "execution_count": null,
+    "lines": 45,
+    "sha256": "016ea7d304612643711a5ff10a129869316d0b48628455303c6c8461f381acde",
+    "matched_keywords": [
+      "sentence_embeddings.npz"
+    ]
+  },
+  {
+    "notebook_index": 29,
+    "execution_count": null,
+    "lines": 120,
+    "sha256": "2da2094d400ff7407513c714ef4a533ce68d9ec655ff3ace62da2b8946e3d9d0",
+    "matched_keywords": [
+      "embedding_predictions.csv",
+      "embedding_results.csv",
+      "sentence_embeddings.npz"
+    ]
+  },
+  {
+    "notebook_index": 54,
+    "execution_count": 17,
+    "lines": 374,
+    "sha256": "4cdc1d1d22cfabbee73998b3e84ea5f5b28cd3840d7847a31460c001632c67b4",
+    "matched_keywords": [
+      "sentence_embeddings.npz",
+      "split_manifest.csv",
+      "TfidfVectorizer",
+      "LinearSVR",
+      "recent_history_predictions.csv"
+    ]
+  },
+  {
+    "notebook_index": 73,
+    "execution_count": 2,
+    "lines": 606,
+    "sha256": "47503d3db277d3d4c3026db13971349321765c5cf7a807bf918980315b77026f",
+    "matched_keywords": [
+      "split_manifest.csv",
+      "def weighted_median",
+      "def training_weights",
+      "def get_split",
+      "TfidfVectorizer",
+      "LinearSVR",
+      "neo_baseline_predictions.csv"
+    ]
+  },
+  {
+    "notebook_index": 74,
+    "execution_count": 3,
+    "lines": 668,
+    "sha256": "c64b42f98017e5bab68e3e678b02df4e3a4a7b01eed41b49119b3e23e59162da",
+    "matched_keywords": [
+      "embedding_predictions.csv",
+      "embedding_results.csv",
+      "sentence_embeddings.npz",
+      "split_manifest.csv",
+      "def training_weights",
+      "def get_split",
+      "neo_embedding_predictions.csv"
+    ]
+  },
+  {
+    "notebook_index": 84,
+    "execution_count": 8,
+    "lines": 1018,
+    "sha256": "b19cd94fb248cfc4d1bd6c470879e556692ec46ac894ae6049e6871f54039f96",
+    "matched_keywords": [
+      "sentence_embeddings.npz",
+      "split_manifest.csv",
+      "def weighted_median",
+      "def training_weights",
+      "def get_split",
+      "TfidfVectorizer",
+      "LinearSVR",
+      "recent_history_predictions.csv"
+    ]
+  },
+  {
+    "notebook_index": 86,
+    "execution_count": 10,
+    "lines": 1066,
+    "sha256": "cc31e6f165ee562cdbce1ac6c2142fa4284bdf2d82a21fff37e5c81bdbe71e84",
+    "matched_keywords": [
+      "sentence_embeddings.npz",
+      "def weighted_median",
+      "def training_weights",
+      "def get_split",
+      "TfidfVectorizer",
+      "LinearSVR"
+    ]
+  }
+]

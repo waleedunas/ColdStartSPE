@@ -1,0 +1,792 @@
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 33
+======================================================================
+
+notebooks = [
+    'SPERT_PPO_TAWOS_Reconstructed_Colab.ipynb',
+    'RelSPE_C05_M22_SPert_CrossOrg_ResumeSafe_v3.ipynb',
+    'SPERT for All Project JIRA.ipynb'
+]
+
+destination = ROOT / 'src' / 'reference'
+destination.mkdir(parents=True, exist_ok=True)
+
+for name in notebooks:
+    path = DRIVE / 'Colab Notebooks' / name
+
+    nb = json.loads(path.read_text(encoding='utf-8'))
+
+    code = '\n\n'.join(
+        f'# Cell {i}\n' + ''.join(cell['source'])
+        for i, cell in enumerate(nb['cells'])
+        if cell['cell_type'] == 'code'
+    )
+
+    output = destination / (path.stem + '.txt')
+    output.write_text(code, encoding='utf-8')
+
+    print(output.name, '| Lines:', len(code.splitlines()))
+
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 34
+======================================================================
+
+from google.colab import files
+
+for file in destination.glob('*.txt'):
+    files.download(str(file))
+
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 35
+======================================================================
+
+from google.colab import drive
+from pathlib import Path
+import pandas as pd
+import numpy as np
+import torch
+import json
+
+drive.mount('/content/drive')
+
+ROOT = Path('/content/drive/MyDrive/ColdStartSPE')
+
+primary = pd.read_csv(
+    ROOT / 'data/processed/tawos_primary_candidate.csv',
+    parse_dates=['effective_estimation_date']
+)
+
+manifest = pd.read_csv(
+    ROOT / 'configs/split_manifest.csv'
+)
+
+config = json.loads(
+    (ROOT / 'configs/protocol.json').read_text()
+)
+
+HISTORY_GRID = config['history_grid']
+SEED = config['seed']
+
+assert torch.cuda.is_available(), "Enable GPU runtime"
+
+print("GPU:", torch.cuda.get_device_name(0))
+print("Dataset:", primary.shape)
+print("Target projects:", manifest['target_project'].nunique())
+print("History grid:", HISTORY_GRID)
+
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 36
+======================================================================
+
+import random
+import gc
+import transformers
+import torch.nn as nn
+
+from transformers import BertTokenizerFast, BertModel
+from huggingface_hub import HfApi
+
+DEVICE = torch.device('cuda')
+MODEL_NAME = 'google-bert/bert-base-uncased'
+REVISION = HfApi().model_info(MODEL_NAME).sha
+MAX_LEN = 128
+
+def set_seed(seed=42):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+set_seed(SEED)
+
+primary['text'] = (
+    primary['title'].fillna('') + ' ' +
+    primary['description'].fillna('')
+)
+
+indexed = primary.set_index('issue_id', drop=False)
+
+def get_split(pid, role):
+    rows = manifest[
+        (manifest['target_project'] == pid) &
+        (manifest['role'] == role)
+    ].sort_values('order')
+
+    return indexed.loc[rows['issue_id']].copy()
+
+tokenizer = BertTokenizerFast.from_pretrained(
+    MODEL_NAME,
+    revision=REVISION
+)
+
+tokens = tokenizer(
+    primary['title'].fillna('').tolist(),
+    primary['description'].fillna('').tolist(),
+    truncation=True,
+    padding='max_length',
+    max_length=MAX_LEN,
+    return_tensors='pt'
+)
+
+token_index = pd.Series(
+    np.arange(len(primary)),
+    index=primary['issue_id']
+)
+
+class SPERTStage1(nn.Module):
+
+    def __init__(self, dropout=0.1):
+        super().__init__()
+
+        self.bert = BertModel.from_pretrained(
+            MODEL_NAME,
+            revision=REVISION,
+            add_pooling_layer=False
+        )
+
+        self.drop = nn.Dropout(dropout)
+
+        self.reg = nn.Sequential(
+            nn.Linear(768, 256),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(256, 1)
+        )
+
+    def cls(self, ids, mask):
+        return self.bert(
+            input_ids=ids,
+            attention_mask=mask
+        ).last_hidden_state[:, 0]
+
+    def forward(self, ids, mask):
+        return self.reg(
+            self.drop(self.cls(ids, mask))
+        ).squeeze(-1)
+
+# GPU compatibility test using local training records
+model = SPERTStage1().to(DEVICE)
+model.eval()
+
+pid = manifest['target_project'].min()
+sample = get_split(pid, 'local').head(8)
+idx = token_index.loc[sample['issue_id']].to_numpy()
+
+with torch.inference_mode():
+    output = model(
+        tokens['input_ids'][idx].to(DEVICE),
+        tokens['attention_mask'][idx].to(DEVICE)
+    )
+
+assert torch.isfinite(output).all()
+
+metadata = {
+    'backbone': MODEL_NAME,
+    'revision': REVISION,
+    'max_length': MAX_LEN,
+    'hidden_size': 768,
+    'regression_hidden_size': 256,
+    'dropout': 0.1,
+    'seed': SEED,
+    'torch_version': str(torch.__version__),
+    'transformers_version': transformers.__version__
+}
+
+with open(ROOT / 'configs/spert_backbone.json', 'w') as f:
+    json.dump(metadata, f, indent=4)
+
+print("Tokenized dataset:", tokens['input_ids'].shape)
+print("Trainable parameters:",
+      f"{sum(p.numel() for p in model.parameters()):,}")
+print("Forward output shape:", output.shape)
+print("GPU memory allocated:",
+      round(torch.cuda.memory_allocated() / 1024**3, 2), "GB")
+
+del model, output
+gc.collect()
+torch.cuda.empty_cache()
+
+print("SPERT backbone initialization: PASSED")
+
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 37
+======================================================================
+
+from torch.utils.data import TensorDataset, DataLoader
+from transformers import get_linear_schedule_with_warmup
+
+BATCH_SIZE = 16
+LEARNING_RATE = 3e-5
+USE_BF16 = torch.cuda.is_bf16_supported()
+
+def training_weights(train, pid, regime):
+
+    w = np.ones(len(train), dtype=np.float32)
+
+    if regime == 'MIX-BAL':
+        mask = train['project_id'].eq(pid).to_numpy()
+        sizes = train.loc[~mask, 'project_id'].value_counts()
+
+        w[mask] = 0.5 / mask.sum()
+
+        w[~mask] = train.loc[~mask, 'project_id'].map(
+            0.5 / (len(sizes) * sizes)
+        ).to_numpy()
+
+        w /= w.mean()
+
+    return w
+
+
+def train_stage1(train, pid, regime, epochs=3, seed=42):
+
+    set_seed(seed)
+
+    idx = token_index.loc[train['issue_id']].to_numpy()
+
+    w = training_weights(train, pid, regime)
+
+    y = np.log1p(train['storypoint'].to_numpy(float))
+
+    log_mean = float(np.average(y, weights=w))
+
+    log_std = float(np.sqrt(
+        np.average((y - log_mean)**2, weights=w)
+    ))
+
+    if log_std < 1e-6:
+        log_std = 1.0
+
+    labels = torch.tensor(
+        (y - log_mean) / log_std,
+        dtype=torch.float32
+    )
+
+    dataset = TensorDataset(
+        tokens['input_ids'][idx],
+        tokens['attention_mask'][idx],
+        labels,
+        torch.tensor(w)
+    )
+
+    loader = DataLoader(
+        dataset,
+        batch_size=BATCH_SIZE,
+        shuffle=True,
+        generator=torch.Generator().manual_seed(seed)
+    )
+
+    model = SPERTStage1().to(DEVICE)
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=LEARNING_RATE,
+        weight_decay=0.01
+    )
+
+    steps = len(loader) * epochs
+
+    scheduler = get_linear_schedule_with_warmup(
+        optimizer,
+        num_warmup_steps=int(0.1 * steps),
+        num_training_steps=steps
+    )
+
+    for epoch in range(epochs):
+
+        model.train()
+        total_loss = 0.0
+
+        for ids, mask, yb, wb in loader:
+
+            ids = ids.to(DEVICE)
+            mask = mask.to(DEVICE)
+            yb = yb.to(DEVICE)
+            wb = wb.to(DEVICE)
+
+            optimizer.zero_grad(set_to_none=True)
+
+            with torch.autocast(
+                device_type='cuda',
+                dtype=torch.bfloat16,
+                enabled=USE_BF16
+            ):
+                pred = model(ids, mask)
+
+                loss = (
+                    wb * torch.abs(pred.float() - yb)
+                ).mean()
+
+            assert torch.isfinite(loss)
+
+            loss.backward()
+
+            nn.utils.clip_grad_norm_(
+                model.parameters(), 1.0
+            )
+
+            optimizer.step()
+            scheduler.step()
+
+            total_loss += loss.item() * len(yb)
+
+        print(
+            f"Epoch {epoch + 1}/{epochs} | "
+            f"Training loss: {total_loss / len(train):.4f}"
+        )
+
+    model.eval()
+
+    return model, log_mean, log_std
+
+
+# Small training sanity test
+pid = int(manifest['target_project'].min())
+sample = get_split(pid, 'local').head(25)
+
+stage1_model, log_mean, log_std = train_stage1(
+    sample,
+    pid=pid,
+    regime='LO',
+    epochs=3,
+    seed=SEED
+)
+
+print("\nTraining records:", len(sample))
+print("Log mean:", round(log_mean, 4))
+print("Log std:", round(log_std, 4))
+print("BF16 enabled:", USE_BF16)
+print("SPERT Stage 1 training: PASSED")
+
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 38
+======================================================================
+
+from torch.distributions import Normal
+import torch.nn.functional as F
+
+PPO_EPOCHS = 8
+PPO_BATCH = 256
+PPO_UPDATES = 3
+ACTION_STD = 0.22
+PPO_CLIP = 0.20
+PPO_LR = 2e-4
+VALUE_COEF = 0.20
+LOG_CAP = float(np.log1p(1e7))
+
+
+class SPERTPPOHead(nn.Module):
+
+    def __init__(self, state_dim=769):
+        super().__init__()
+
+        self.features = nn.Sequential(
+            nn.LayerNorm(state_dim),
+            nn.Linear(state_dim, 192),
+            nn.Tanh(),
+            nn.Linear(192, 96),
+            nn.Tanh()
+        )
+
+        self.actor = nn.Linear(96, 1)
+        self.critic = nn.Linear(96, 1)
+
+        nn.init.zeros_(self.actor.weight)
+        nn.init.zeros_(self.actor.bias)
+
+    def forward(self, x):
+        h = self.features(x)
+
+        correction = torch.tanh(
+            self.actor(h)
+        ).squeeze(-1)
+
+        value = self.critic(h).squeeze(-1)
+
+        return correction, value
+
+
+@torch.no_grad()
+def extract_states(model, frame, log_mean, log_std):
+
+    model.eval()
+
+    idx = token_index.loc[
+        frame['issue_id']
+    ].to_numpy()
+
+    states, baseline = [], []
+
+    for start in range(0, len(idx), 64):
+
+        batch = idx[start:start + 64]
+
+        ids = tokens['input_ids'][batch].to(DEVICE)
+        mask = tokens['attention_mask'][batch].to(DEVICE)
+
+        with torch.autocast(
+            device_type='cuda',
+            dtype=torch.bfloat16,
+            enabled=USE_BF16
+        ):
+            z = model.cls(ids, mask)
+            pred = model.reg(model.drop(z)).squeeze(-1)
+
+        base_log = (
+            pred.float() * log_std + log_mean
+        ).clamp(0, LOG_CAP)
+
+        state = torch.cat([
+            z.float(),
+            base_log.unsqueeze(1)
+        ], dim=1)
+
+        states.append(state.cpu())
+        baseline.append(base_log.cpu())
+
+    return torch.cat(states), torch.cat(baseline)
+
+
+def train_ppo(states, baseline, train, pid,
+              regime, epochs=PPO_EPOCHS, seed=42):
+
+    set_seed(seed)
+
+    y = torch.tensor(
+        train['storypoint'].to_numpy(),
+        dtype=torch.float32
+    )
+
+    weights = torch.tensor(
+        training_weights(train, pid, regime),
+        dtype=torch.float32
+    )
+
+    loader = DataLoader(
+        TensorDataset(states, baseline, y, weights),
+        batch_size=PPO_BATCH,
+        shuffle=True,
+        generator=torch.Generator().manual_seed(seed)
+    )
+
+    model = SPERTPPOHead(states.shape[1]).to(DEVICE)
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=PPO_LR,
+        weight_decay=1e-4
+    )
+
+    for epoch in range(epochs):
+
+        model.train()
+        losses = []
+
+        for x, base, target, w in loader:
+
+            x = x.to(DEVICE)
+            base = base.to(DEVICE)
+            target = target.to(DEVICE)
+            w = w.to(DEVICE)
+
+            with torch.no_grad():
+
+                old_mu, old_value = model(x)
+                old_dist = Normal(old_mu, ACTION_STD)
+
+                action = old_dist.sample()
+                old_log_prob = old_dist.log_prob(action)
+
+                estimate = torch.expm1(
+                    (base + action).clamp(0, LOG_CAP)
+                )
+
+                reward = -torch.abs(
+                    estimate - target
+                ) / 10.0
+
+                advantage = reward - old_value
+
+                if len(advantage) > 1:
+                    advantage = (
+                        advantage - advantage.mean()
+                    ) / advantage.std(
+                        unbiased=False
+                    ).clamp_min(1e-5)
+
+            for _ in range(PPO_UPDATES):
+
+                mu, value = model(x)
+                dist = Normal(mu, ACTION_STD)
+
+                ratio = torch.exp(
+                    dist.log_prob(action) - old_log_prob
+                )
+
+                unclipped = ratio * advantage
+
+                clipped = ratio.clamp(
+                    1 - PPO_CLIP,
+                    1 + PPO_CLIP
+                ) * advantage
+
+                policy_loss = -(
+                    w * torch.minimum(unclipped, clipped)
+                ).mean()
+
+                value_loss = (
+                    w * F.smooth_l1_loss(
+                        value, reward, reduction='none'
+                    )
+                ).mean()
+
+                loss = policy_loss + VALUE_COEF * value_loss
+
+                assert torch.isfinite(loss)
+
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+
+                nn.utils.clip_grad_norm_(
+                    model.parameters(), 1.0
+                )
+
+                optimizer.step()
+                losses.append(loss.item())
+
+        print(
+            f"PPO Epoch {epoch + 1}/{epochs} | "
+            f"Loss: {np.mean(losses):.4f}"
+        )
+
+    return model.eval()
+
+
+@torch.no_grad()
+def predict_ppo(model, states, baseline):
+
+    model.eval()
+    predictions = []
+
+    for start in range(0, len(states), 512):
+
+        x = states[start:start + 512].to(DEVICE)
+        base = baseline[start:start + 512].to(DEVICE)
+
+        correction, _ = model(x)
+
+        pred = torch.expm1(
+            (base + correction).clamp(0, LOG_CAP)
+        )
+
+        predictions.append(pred.cpu().numpy())
+
+    return np.concatenate(predictions)
+
+
+# Sanity test using the same 25 training records
+states, baseline = extract_states(
+    stage1_model, sample, log_mean, log_std
+)
+
+ppo_model = train_ppo(
+    states, baseline, sample, pid,
+    regime='LO', seed=SEED
+)
+
+bert_pred = torch.expm1(baseline).numpy()
+ppo_pred = predict_ppo(ppo_model, states, baseline)
+
+actual = sample['storypoint'].to_numpy()
+
+assert np.isfinite(ppo_pred).all()
+assert (ppo_pred >= 0).all()
+
+print("\nState shape:", states.shape)
+print("Stage 1 training MAE:",
+      np.abs(actual - bert_pred).mean())
+print("PPO training MAE:",
+      np.abs(actual - ppo_pred).mean())
+print("SPERT Stage 2 training: PASSED")
+
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 39
+======================================================================
+
+import os
+import hashlib
+import time
+
+SPERT_RUN = ROOT / 'results' / 'spert_jobs'
+SPERT_RUN.mkdir(parents=True, exist_ok=True)
+
+def run_spert_job(
+    train, evaluation, pid, n, regime, budget,
+    stage1_epochs=3, ppo_epochs=8,
+    seed=42, phase='validation'
+):
+
+    assert train['issue_id'].is_unique
+    assert evaluation['issue_id'].is_unique
+
+    assert not (
+        set(train['issue_id']) &
+        set(evaluation['issue_id'])
+    )
+
+    settings = {
+        'pipeline_version': 'v1',
+        'project_id': int(pid),
+        'history_size': int(n),
+        'regime': regime,
+        'source_budget': budget,
+        'stage1_epochs': stage1_epochs,
+        'ppo_epochs': ppo_epochs,
+        'seed': seed,
+        'phase': phase,
+        'revision': REVISION,
+        'train_ids': train['issue_id'].tolist(),
+        'evaluation_ids': evaluation['issue_id'].tolist()
+    }
+
+    digest = hashlib.sha256(
+        json.dumps(settings, sort_keys=True).encode()
+    ).hexdigest()[:16]
+
+    folder = SPERT_RUN / phase
+    folder.mkdir(parents=True, exist_ok=True)
+
+    path = folder / (
+        f'p{pid}_n{n}_{regime}_{budget}_{seed}_{digest}.csv'
+    )
+
+    if path.exists():
+
+        cached = pd.read_csv(path)
+
+        assert len(cached) == 2 * len(evaluation)
+        assert np.isfinite(cached['predicted']).all()
+
+        for _, group in cached.groupby('model'):
+            assert group['issue_id'].tolist() == \
+                evaluation['issue_id'].tolist()
+
+        print("SKIPPED — completed:", path.name)
+        return cached
+
+    started = time.time()
+    backbone = None
+    actor = None
+
+    try:
+
+        backbone, mean, std = train_stage1(
+            train, pid, regime,
+            epochs=stage1_epochs,
+            seed=seed
+        )
+
+        train_states, train_base = extract_states(
+            backbone, train, mean, std
+        )
+
+        eval_states, eval_base = extract_states(
+            backbone, evaluation, mean, std
+        )
+
+        backbone = None
+        gc.collect()
+        torch.cuda.empty_cache()
+
+        actor = train_ppo(
+            train_states, train_base,
+            train, pid, regime,
+            epochs=ppo_epochs,
+            seed=seed
+        )
+
+        predictions = {
+            'SPERT_Stage1': torch.expm1(eval_base).numpy(),
+            'SPERT_PPO': predict_ppo(
+                actor, eval_states, eval_base
+            )
+        }
+
+        actual = evaluation['storypoint'].to_numpy()
+        parts = []
+
+        for name, pred in predictions.items():
+
+            assert np.isfinite(pred).all()
+            assert (pred >= 0).all()
+
+            parts.append(pd.DataFrame({
+                'project_id': pid,
+                'model': name,
+                'history_size': n,
+                'regime': regime,
+                'source_budget': budget,
+                'seed': seed,
+                'training_size': len(train),
+                'issue_id': evaluation['issue_id'].to_numpy(),
+                'actual': actual,
+                'predicted': pred,
+                'absolute_error': np.abs(actual - pred)
+            }))
+
+        result = pd.concat(parts, ignore_index=True)
+
+        temporary = path.with_suffix('.tmp')
+        result.to_csv(temporary, index=False)
+        os.replace(temporary, path)
+
+        print("\nSAVED:", path.name)
+        print("Runtime seconds:", round(time.time() - started))
+
+        return result
+
+    finally:
+        del backbone, actor
+        gc.collect()
+        torch.cuda.empty_cache()
+
+
+# Pipeline sanity test — no final test records
+pid = int(manifest['target_project'].min())
+
+local = get_split(pid, 'local')
+
+smoke_train = local.head(25)
+smoke_validation = local.iloc[25:45]
+
+smoke_result = run_spert_job(
+    smoke_train, smoke_validation,
+    pid, 25, 'LO', 'none',
+    seed=SEED,
+    phase='smoke_test'
+)
+
+print("\nValidation MAE:")
+print(
+    smoke_result.groupby('model')['absolute_error']
+    .mean().round(4)
+)
+
+# Verify that completed experiments are not repeated
+print("\nChecking resume functionality:")
+
+_ = run_spert_job(
+    smoke_train, smoke_validation,
+    pid, 25, 'LO', 'none',
+    seed=SEED,
+    phase='smoke_test'
+)
+
+print("\nResume-safe pipeline: PASSED")

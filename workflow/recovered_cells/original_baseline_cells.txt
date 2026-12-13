@@ -1,0 +1,4522 @@
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 19
+EXECUTION COUNT: None
+======================================================================
+
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import Ridge
+from sklearn.metrics import mean_absolute_error
+
+primary['text'] = (
+    primary['title'].fillna('') + ' ' +
+    primary['description'].fillna('')
+)
+
+HISTORY_GRID = [10, 25, 50, 100, 200]
+results = []
+predictions = []
+
+def evaluate(train, test, pid, n, regime):
+
+    y = test['storypoint'].to_numpy()
+
+    median_pred = np.full(
+        len(test), train['storypoint'].median()
+    )
+
+    vectorizer = TfidfVectorizer(
+        max_features=20000,
+        ngram_range=(1, 2),
+        sublinear_tf=True
+    )
+
+    X_train = vectorizer.fit_transform(train['text'])
+    X_test = vectorizer.transform(test['text'])
+
+    model = Ridge(alpha=1.0, solver='lsqr')
+    model.fit(X_train, train['storypoint'])
+
+    ridge_pred = model.predict(X_test).clip(min=0)
+
+    for name, pred in [
+        ('Median', median_pred),
+        ('TFIDF_Ridge', ridge_pred)
+    ]:
+        results.append({
+            'project_id': pid,
+            'history_size': n,
+            'regime': regime,
+            'model': name,
+            'training_size': len(train),
+            'test_size': len(test),
+            'mae': mean_absolute_error(y, pred)
+        })
+
+        for iid, actual, predicted in zip(
+            test['issue_id'], y, pred
+        ):
+            predictions.append({
+                'project_id': pid,
+                'issue_id': iid,
+                'history_size': n,
+                'regime': regime,
+                'model': name,
+                'actual': actual,
+                'predicted': predicted,
+                'absolute_error': abs(actual - predicted)
+            })
+
+for _, row in primary_audit[
+    primary_audit['eligible']
+].iterrows():
+
+    pid = row['project_id']
+    cutoff = pd.Timestamp(row['test_cutoff'])
+
+    group = primary[
+        primary['project_id'] == pid
+    ].sort_values([date_col, 'issue_id'])
+
+    test = group[group[date_col] >= cutoff]
+    local = group[group[date_col] < cutoff]
+
+    source = primary[
+        (primary['project_id'] != pid) &
+        (primary[date_col] < cutoff)
+    ]
+
+    hashes = set(test['text_hash'])
+
+    local = local[~local['text_hash'].isin(hashes)]
+    source = source[~source['text_hash'].isin(hashes)]
+
+    evaluate(source, test, pid, 0, 'SO')
+
+    for n in HISTORY_GRID:
+        history = local.head(n)
+        mixed = pd.concat([source, history])
+
+        evaluate(history, test, pid, n, 'LO')
+        evaluate(mixed, test, pid, n, 'MIX')
+
+    print(f"Project {pid}: completed")
+
+pilot = pd.DataFrame(results)
+
+pilot.to_csv(
+    ROOT / 'experiments/pilot/pilot_results.csv',
+    index=False
+)
+
+pd.DataFrame(predictions).to_csv(
+    ROOT / 'experiments/pilot/pilot_predictions.csv',
+    index=False
+)
+
+print("\nCompleted evaluations:", len(pilot))
+print("\nMean project-level MAE:")
+print(pilot.groupby(
+    ['model', 'history_size', 'regime']
+)['mae'].mean().unstack().round(4))
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 22
+EXECUTION COUNT: None
+======================================================================
+
+import json
+import pandas as pd
+import numpy as np
+
+SEED = 42
+SOURCE_BUDGET = 2000
+HISTORY_GRID = [10, 25, 50, 100, 200]
+
+primary = pd.read_csv(
+    ROOT / 'data/processed/tawos_primary_candidate.csv',
+    parse_dates=['effective_estimation_date']
+)
+
+primary_audit = pd.read_csv(
+    ROOT / 'audits/primary_dataset_audit.csv'
+)
+
+date_col = 'effective_estimation_date'
+manifest = []
+budget_report = []
+
+for row in primary_audit.itertuples():
+
+    if not row.eligible:
+        continue
+
+    pid = int(row.project_id)
+    cutoff = pd.Timestamp(row.test_cutoff)
+
+    group = primary[primary['project_id'] == pid]
+    test = group[group[date_col] >= cutoff]
+
+    local = group[group[date_col] < cutoff].sort_values(
+        [date_col, 'issue_id']
+    )
+
+    source = primary[
+        (primary['project_id'] != pid) &
+        (primary[date_col] < cutoff)
+    ]
+
+    hashes = set(test['text_hash'])
+
+    local = local[~local['text_hash'].isin(hashes)]
+    source = source[~source['text_hash'].isin(hashes)]
+
+    assert len(local) >= max(HISTORY_GRID)
+    assert len(test) >= 100
+    assert len(source) >= SOURCE_BUDGET
+
+    # Balanced source sampling, without replacement
+    shuffled = source.sample(
+        frac=1, random_state=SEED + pid
+    ).copy()
+
+    shuffled['rank'] = shuffled.groupby(
+        'project_id'
+    ).cumcount()
+
+    fixed = shuffled.sort_values(
+        'rank', kind='stable'
+    ).head(SOURCE_BUDGET)
+
+    assert len(fixed) == SOURCE_BUDGET
+
+    for role, subset in [
+        ('test', test),
+        ('local', local),
+        ('source_all', source),
+        ('source_fixed', fixed)
+    ]:
+        manifest.append(pd.DataFrame({
+            'target_project': pid,
+            'role': role,
+            'issue_id': subset['issue_id'].to_numpy(),
+            'order': np.arange(len(subset))
+        }))
+
+    budget_report.append({
+        'project_id': pid,
+        'local_history': len(local),
+        'test_size': len(test),
+        'all_source': len(source),
+        'fixed_source': len(fixed),
+        'fixed_source_projects': fixed['project_id'].nunique()
+    })
+
+report = pd.DataFrame(budget_report)
+
+pd.concat(manifest, ignore_index=True).to_csv(
+    ROOT / 'configs/split_manifest.csv', index=False
+)
+
+report.to_csv(
+    ROOT / 'audits/source_budget_audit.csv', index=False
+)
+
+config = {
+    'seed': SEED,
+    'history_grid': HISTORY_GRID,
+    'fixed_source_budget': SOURCE_BUDGET,
+    'practical_margin_pct': 5,
+    'regimes': ['SO', 'LO', 'MIX', 'MIX-BAL'],
+    'primary_metric': 'MAE',
+    'evaluation': 'fixed_future_test',
+    'target_projects': report['project_id'].tolist()
+}
+
+with open(ROOT / 'configs/protocol.json', 'w') as f:
+    json.dump(config, f, indent=4)
+
+print(report.to_string(index=False))
+print("\nTarget projects:", len(report))
+print("Core experimental settings saved.")
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 23
+EXECUTION COUNT: None
+======================================================================
+
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import Ridge
+from sklearn.metrics import mean_absolute_error
+
+manifest = pd.read_csv(ROOT / 'configs/split_manifest.csv')
+
+primary['text'] = (
+    primary['title'].fillna('') + ' ' +
+    primary['description'].fillna('')
+)
+
+indexed = primary.set_index('issue_id', drop=False)
+
+results = []
+predictions = []
+
+def get_split(pid, role):
+    rows = manifest[
+        (manifest['target_project'] == pid) &
+        (manifest['role'] == role)
+    ].sort_values('order')
+
+    return indexed.loc[rows['issue_id']].copy()
+
+def weighted_median(y, w):
+    order = np.argsort(y)
+    y, w = y[order], w[order]
+    cumulative = np.cumsum(w)
+    half = w.sum() / 2
+    i = np.searchsorted(cumulative, half)
+
+    if i + 1 < len(y) and np.isclose(cumulative[i], half):
+        return (y[i] + y[i + 1]) / 2
+
+    return y[i]
+
+def evaluate(train, test, pid, n, regime, budget):
+
+    y = train['storypoint'].to_numpy()
+    actual = test['storypoint'].to_numpy()
+
+    w = np.ones(len(train))
+
+    if regime == 'MIX-BAL':
+        local_mask = train['project_id'].eq(pid).to_numpy()
+        source_mask = ~local_mask
+
+        sizes = train.loc[source_mask, 'project_id'].value_counts()
+
+        w[local_mask] = 0.5 / local_mask.sum()
+
+        w[source_mask] = (
+            train.loc[source_mask, 'project_id']
+            .map(0.5 / (len(sizes) * sizes))
+            .to_numpy()
+        )
+
+        w = w / w.mean()
+
+    median_pred = np.full(
+        len(test), weighted_median(y, w)
+    )
+
+    tfidf = TfidfVectorizer(
+        max_features=20000,
+        ngram_range=(1, 2),
+        sublinear_tf=True
+    )
+
+    X_train = tfidf.fit_transform(train['text'])
+    X_test = tfidf.transform(test['text'])
+
+    model = Ridge(alpha=1.0, solver='lsqr')
+    model.fit(X_train, y, sample_weight=w)
+
+    ridge_pred = model.predict(X_test).clip(min=0)
+
+    for name, pred in [
+        ('Median', median_pred),
+        ('TFIDF_Ridge', ridge_pred)
+    ]:
+        metadata = {
+            'project_id': pid,
+            'history_size': n,
+            'regime': regime,
+            'source_budget': budget,
+            'model': name
+        }
+
+        results.append({
+            **metadata,
+            'training_size': len(train),
+            'test_size': len(test),
+            'mae': mean_absolute_error(actual, pred)
+        })
+
+        for iid, a, p in zip(test['issue_id'], actual, pred):
+            predictions.append({
+                **metadata,
+                'issue_id': iid,
+                'actual': a,
+                'predicted': p,
+                'absolute_error': abs(a - p)
+            })
+
+for pid in sorted(manifest['target_project'].unique()):
+
+    test = get_split(pid, 'test')
+    local = get_split(pid, 'local')
+
+    for n in HISTORY_GRID:
+        evaluate(local.head(n), test, pid, n, 'LO', 'none')
+
+    for budget in ['all', 'fixed']:
+
+        source = get_split(pid, f'source_{budget}')
+
+        evaluate(source, test, pid, 0, 'SO', budget)
+
+        for n in HISTORY_GRID:
+
+            mixed = pd.concat([source, local.head(n)])
+
+            for regime in ['MIX', 'MIX-BAL']:
+                evaluate(mixed, test, pid, n, regime, budget)
+
+    print(f"Project {pid}: completed")
+
+controlled = pd.DataFrame(results)
+
+controlled.to_csv(
+    ROOT / 'results/controlled_results.csv', index=False
+)
+
+pd.DataFrame(predictions).to_csv(
+    ROOT / 'results/controlled_predictions.csv', index=False
+)
+
+print("\nCompleted evaluations:", len(controlled))
+
+print(controlled.groupby(
+    ['model', 'source_budget', 'history_size', 'regime']
+)['mae'].mean().unstack().round(4).to_string())
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 24
+EXECUTION COUNT: None
+======================================================================
+
+controlled = pd.read_csv(
+    ROOT / 'results/controlled_results.csv'
+)
+
+keys = ['project_id', 'model', 'history_size']
+
+local = controlled[
+    controlled['regime'] == 'LO'
+][keys + ['mae']].rename(columns={'mae': 'local_mae'})
+
+transfer = controlled[
+    controlled['regime'].isin(['MIX', 'MIX-BAL'])
+].merge(local, on=keys, validate='many_to_one')
+
+transfer['absolute_gain'] = (
+    transfer['local_mae'] - transfer['mae']
+)
+
+transfer['relative_gain_pct'] = (
+    100 * transfer['absolute_gain'] /
+    transfer['local_mae'].replace(0, np.nan)
+)
+
+rng = np.random.default_rng(42)
+rows = []
+
+for key, group in transfer.groupby(
+    ['model', 'source_budget', 'regime', 'history_size']
+):
+    values = group['relative_gain_pct'].dropna().to_numpy()
+
+    boot = np.median(
+        rng.choice(values, (10000, len(values)), replace=True),
+        axis=1
+    )
+
+    lower, upper = np.percentile(boot, [2.5, 97.5])
+
+    rows.append({
+        'model': key[0],
+        'budget': key[1],
+        'regime': key[2],
+        'history_size': key[3],
+        'median_gain_pct': np.median(values),
+        'ci_lower': lower,
+        'ci_upper': upper,
+        'positive': (values > 5).sum(),
+        'negative': (values < -5).sum(),
+        'negligible': (np.abs(values) <= 5).sum(),
+        'undefined': len(group) - len(values)
+    })
+
+summary = pd.DataFrame(rows)
+
+transfer.to_csv(
+    ROOT / 'results/controlled_transfer_gains.csv',
+    index=False
+)
+
+summary.to_csv(
+    ROOT / 'results/controlled_transfer_summary.csv',
+    index=False
+)
+
+print(summary.round(2).to_string(index=False))
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 25
+EXECUTION COUNT: None
+======================================================================
+
+from sklearn.svm import LinearSVR
+from sklearn.exceptions import ConvergenceWarning
+from sklearn.metrics import median_absolute_error
+import warnings
+
+svr_results = []
+svr_predictions = []
+
+def evaluate_svr(train, test, pid, n, regime, budget):
+
+    y = train['storypoint'].to_numpy()
+    actual = test['storypoint'].to_numpy()
+    w = np.ones(len(train))
+
+    if regime == 'MIX-BAL':
+        mask = train['project_id'].eq(pid).to_numpy()
+        sizes = train.loc[~mask, 'project_id'].value_counts()
+
+        w[mask] = 0.5 / mask.sum()
+        w[~mask] = train.loc[~mask, 'project_id'].map(
+            0.5 / (len(sizes) * sizes)
+        ).to_numpy()
+
+        w /= w.mean()
+
+    vectorizer = TfidfVectorizer(
+        max_features=20000,
+        ngram_range=(1, 2),
+        sublinear_tf=True
+    )
+
+    X_train = vectorizer.fit_transform(train['text'])
+    X_test = vectorizer.transform(test['text'])
+
+    model = LinearSVR(
+        C=1.0,
+        epsilon=0.1,
+        max_iter=20000,
+        random_state=42,
+        dual=True
+    )
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always', ConvergenceWarning)
+        model.fit(X_train, y, sample_weight=w)
+
+    converged = not any(
+        issubclass(x.category, ConvergenceWarning)
+        for x in caught
+    )
+
+    pred = model.predict(X_test).clip(min=0)
+
+    metadata = {
+        'project_id': pid,
+        'model': 'TFIDF_SVR',
+        'history_size': n,
+        'regime': regime,
+        'source_budget': budget
+    }
+
+    svr_results.append({
+        **metadata,
+        'training_size': len(train),
+        'test_size': len(test),
+        'mae': mean_absolute_error(actual, pred),
+        'mdae': median_absolute_error(actual, pred),
+        'converged': converged
+    })
+
+    svr_predictions.append(pd.DataFrame({
+        **metadata,
+        'issue_id': test['issue_id'].to_numpy(),
+        'actual': actual,
+        'predicted': pred,
+        'absolute_error': np.abs(actual - pred)
+    }))
+
+for pid in sorted(manifest['target_project'].unique()):
+
+    test = get_split(pid, 'test')
+    local = get_split(pid, 'local')
+
+    for n in HISTORY_GRID:
+        evaluate_svr(local.head(n), test, pid, n, 'LO', 'none')
+
+    for budget in ['all', 'fixed']:
+
+        source = get_split(pid, f'source_{budget}')
+
+        evaluate_svr(source, test, pid, 0, 'SO', budget)
+
+        for n in HISTORY_GRID:
+            mixed = pd.concat([source, local.head(n)])
+
+            for regime in ['MIX', 'MIX-BAL']:
+                evaluate_svr(mixed, test, pid, n, regime, budget)
+
+    print(f"Project {pid}: completed")
+
+svr = pd.DataFrame(svr_results)
+
+svr.to_csv(
+    ROOT / 'results/svr_results.csv', index=False
+)
+
+pd.concat(svr_predictions, ignore_index=True).to_csv(
+    ROOT / 'results/svr_predictions.csv', index=False
+)
+
+print("\nCompleted evaluations:", len(svr))
+print("Convergence failures:", (~svr['converged']).sum())
+
+print(svr.groupby(
+    ['source_budget', 'history_size', 'regime']
+)['mae'].mean().unstack().round(4).to_string())
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 28
+EXECUTION COUNT: None
+======================================================================
+
+import torch
+import json
+import sentence_transformers
+
+from sentence_transformers import SentenceTransformer
+from huggingface_hub import HfApi
+
+MODEL_NAME = 'sentence-transformers/all-MiniLM-L6-v2'
+REVISION = HfApi().model_info(MODEL_NAME).sha
+
+encoder = SentenceTransformer(
+    MODEL_NAME,
+    revision=REVISION,
+    device='cuda' if torch.cuda.is_available() else 'cpu'
+)
+
+embeddings = encoder.encode(
+    primary['text'].tolist(),
+    batch_size=64,
+    show_progress_bar=True,
+    normalize_embeddings=True
+)
+
+embedding_index = pd.Series(
+    np.arange(len(primary)),
+    index=primary['issue_id']
+)
+
+np.savez_compressed(
+    ROOT / 'data/processed/sentence_embeddings.npz',
+    issue_ids=primary['issue_id'].to_numpy(),
+    embeddings=embeddings
+)
+
+with open(ROOT / 'configs/embedding_model.json', 'w') as f:
+    json.dump({
+        'model': MODEL_NAME,
+        'revision': REVISION,
+        'version': sentence_transformers.__version__,
+        'max_seq_length': encoder.max_seq_length,
+        'normalized': True
+    }, f, indent=4)
+
+print("Embedding shape:", embeddings.shape)
+print("Device:", encoder.device)
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 29
+EXECUTION COUNT: None
+======================================================================
+
+from sklearn.linear_model import Ridge
+from sklearn.metrics import mean_absolute_error, median_absolute_error
+
+saved = np.load(
+    ROOT / 'data/processed/sentence_embeddings.npz'
+)
+
+embeddings = saved['embeddings']
+
+embedding_index = pd.Series(
+    np.arange(len(embeddings)),
+    index=saved['issue_ids']
+)
+
+assert embeddings.shape == (14610, 384)
+assert np.isfinite(embeddings).all()
+assert embedding_index.index.is_unique
+
+embedding_results = []
+embedding_predictions = []
+
+def evaluate_embedding(train, test, pid, n, regime, budget):
+
+    X_train = embeddings[
+        embedding_index.loc[train['issue_id']].to_numpy()
+    ]
+
+    X_test = embeddings[
+        embedding_index.loc[test['issue_id']].to_numpy()
+    ]
+
+    y = train['storypoint'].to_numpy()
+    actual = test['storypoint'].to_numpy()
+
+    w = np.ones(len(train))
+
+    if regime == 'MIX-BAL':
+        mask = train['project_id'].eq(pid).to_numpy()
+        sizes = train.loc[~mask, 'project_id'].value_counts()
+
+        w[mask] = 0.5 / mask.sum()
+
+        w[~mask] = train.loc[~mask, 'project_id'].map(
+            0.5 / (len(sizes) * sizes)
+        ).to_numpy()
+
+        w /= w.mean()
+
+    model = Ridge(alpha=1.0, solver='lsqr')
+    model.fit(X_train, y, sample_weight=w)
+
+    pred = model.predict(X_test).clip(min=0)
+
+    metadata = {
+        'project_id': pid,
+        'model': 'Embedding_Ridge',
+        'history_size': n,
+        'regime': regime,
+        'source_budget': budget
+    }
+
+    embedding_results.append({
+        **metadata,
+        'training_size': len(train),
+        'test_size': len(test),
+        'mae': mean_absolute_error(actual, pred),
+        'mdae': median_absolute_error(actual, pred)
+    })
+
+    embedding_predictions.append(pd.DataFrame({
+        **metadata,
+        'issue_id': test['issue_id'].to_numpy(),
+        'actual': actual,
+        'predicted': pred,
+        'absolute_error': np.abs(actual - pred)
+    }))
+
+for pid in sorted(manifest['target_project'].unique()):
+
+    test = get_split(pid, 'test')
+    local = get_split(pid, 'local')
+
+    for n in HISTORY_GRID:
+        evaluate_embedding(
+            local.head(n), test, pid, n, 'LO', 'none'
+        )
+
+    for budget in ['all', 'fixed']:
+
+        source = get_split(pid, f'source_{budget}')
+
+        evaluate_embedding(
+            source, test, pid, 0, 'SO', budget
+        )
+
+        for n in HISTORY_GRID:
+            mixed = pd.concat([source, local.head(n)])
+
+            for regime in ['MIX', 'MIX-BAL']:
+                evaluate_embedding(
+                    mixed, test, pid, n, regime, budget
+                )
+
+    print(f"Project {pid}: completed")
+
+embedding_result = pd.DataFrame(embedding_results)
+
+embedding_result.to_csv(
+    ROOT / 'results/embedding_results.csv', index=False
+)
+
+pd.concat(embedding_predictions, ignore_index=True).to_csv(
+    ROOT / 'results/embedding_predictions.csv', index=False
+)
+
+print("\nCompleted evaluations:", len(embedding_result))
+
+print(embedding_result.groupby(
+    ['source_budget', 'history_size', 'regime']
+)['mae'].mean().unstack().round(4).to_string())
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 54
+EXECUTION COUNT: 17
+======================================================================
+
+import pandas as pd
+import numpy as np
+import warnings
+
+from pathlib import Path
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import Ridge
+from sklearn.svm import LinearSVR
+from sklearn.exceptions import ConvergenceWarning
+
+ROOT = Path('/content/drive/MyDrive/ColdStartSPE')
+RESULTS = ROOT / 'results'
+
+primary = pd.read_csv(
+    ROOT / 'data/processed/tawos_primary_candidate.csv',
+    parse_dates=['effective_estimation_date']
+)
+
+manifest = pd.read_csv(
+    ROOT / 'configs/split_manifest.csv'
+)
+
+primary['text'] = (
+    primary['title'].fillna('') + ' ' +
+    primary['description'].fillna('')
+)
+
+indexed = primary.set_index('issue_id', drop=False)
+
+HISTORY_GRID = [10, 25, 50, 100, 200]
+SEED = 42
+
+projects = sorted(manifest['target_project'].unique())
+
+# Load previously generated frozen embeddings
+with np.load(
+    ROOT / 'data/processed/sentence_embeddings.npz'
+) as data:
+    embeddings = data['embeddings']
+    embedding_index = pd.Series(
+        np.arange(len(data['issue_ids'])),
+        index=data['issue_ids']
+    )
+
+def recent_get_split(pid, role):
+
+    rows = manifest.loc[
+        (manifest['target_project'] == pid) &
+        (manifest['role'] == role)
+    ].sort_values('order')
+
+    return indexed.loc[rows['issue_id']].copy()
+
+
+def recent_weights(train, pid, regime):
+
+    w = np.ones(len(train), dtype=float)
+
+    if regime == 'MIX-BAL':
+
+        local_mask = train['project_id'].eq(pid).to_numpy()
+        sizes = train.loc[
+            ~local_mask, 'project_id'
+        ].value_counts()
+
+        w[local_mask] = 0.5 / local_mask.sum()
+
+        w[~local_mask] = train.loc[
+            ~local_mask, 'project_id'
+        ].map(
+            0.5 / (len(sizes) * sizes)
+        ).to_numpy()
+
+        w /= w.mean()
+
+    return w
+
+
+def recent_weighted_median(y, w):
+
+    order = np.argsort(y)
+
+    y = y[order]
+    w = w[order]
+
+    cumulative = np.cumsum(w)
+    half = w.sum() / 2
+
+    i = np.searchsorted(cumulative, half)
+
+    if (
+        i + 1 < len(y) and
+        np.isclose(
+            cumulative[i], half,
+            rtol=1e-12, atol=1e-12
+        )
+    ):
+        return (y[i] + y[i + 1]) / 2
+
+    return y[i]
+
+
+prediction_parts = []
+convergence_failures = 0
+
+print("=== RECENT HISTORY SENSITIVITY ===\n")
+
+for pid in projects:
+
+    local = recent_get_split(pid, 'local')
+    source = recent_get_split(pid, 'source_fixed')
+    test = recent_get_split(pid, 'test')
+
+    local = local.reset_index(drop=True).sort_values(
+    ['effective_estimation_date', 'issue_id']
+)
+
+    assert len(source) == 2000
+    assert len(local) >= 200
+
+    cutoff = test['effective_estimation_date'].min()
+
+    actual = test['storypoint'].to_numpy(float)
+
+    test_embeddings = embeddings[
+        embedding_index.loc[test['issue_id']].to_numpy()
+    ]
+
+    for n in HISTORY_GRID:
+
+        # Most recent n historical issues
+        recent = local.tail(n).copy()
+
+        mixed = pd.concat(
+            [source, recent],
+            ignore_index=True
+        )
+
+        for regime, train in [
+            ('LO', recent),
+            ('MIX', mixed),
+            ('MIX-BAL', mixed)
+        ]:
+
+            assert train['effective_estimation_date'].lt(
+                cutoff
+            ).all()
+
+            assert not (
+                set(train['issue_id']) &
+                set(test['issue_id'])
+            )
+
+            y = train['storypoint'].to_numpy(float)
+            w = recent_weights(train, pid, regime)
+
+            # Model 1: Median
+            outputs = {
+                'Median': np.full(
+                    len(test),
+                    recent_weighted_median(y, w)
+                )
+            }
+
+            # Text representation
+            vectorizer = TfidfVectorizer(
+                max_features=20000,
+                ngram_range=(1, 2),
+                sublinear_tf=True
+            )
+
+            X_train = vectorizer.fit_transform(
+                train['text']
+            )
+
+            X_test = vectorizer.transform(
+                test['text']
+            )
+
+            # Model 2: TF-IDF Ridge
+            ridge = Ridge(alpha=1.0, solver='lsqr')
+
+            ridge.fit(
+                X_train, y, sample_weight=w
+            )
+
+            outputs['TFIDF_Ridge'] = ridge.predict(
+                X_test
+            )
+
+            # Model 3: TF-IDF SVR
+            svr = LinearSVR(
+                C=1.0,
+                epsilon=0.1,
+                max_iter=20000,
+                random_state=SEED,
+                dual=True
+            )
+
+            with warnings.catch_warnings(record=True) as caught:
+
+                warnings.simplefilter(
+                    'always', ConvergenceWarning
+                )
+
+                svr.fit(
+                    X_train, y, sample_weight=w
+                )
+
+                convergence_failures += sum(
+                    issubclass(
+                        item.category,
+                        ConvergenceWarning
+                    )
+                    for item in caught
+                )
+
+            outputs['TFIDF_SVR'] = svr.predict(
+                X_test
+            )
+
+            # Model 4: Frozen Embedding Ridge
+            train_embeddings = embeddings[
+                embedding_index.loc[
+                    train['issue_id']
+                ].to_numpy()
+            ]
+
+            embedding_ridge = Ridge(
+                alpha=1.0,
+                solver='lsqr'
+            )
+
+            embedding_ridge.fit(
+                train_embeddings,
+                y,
+                sample_weight=w
+            )
+
+            outputs['Embedding_Ridge'] = (
+                embedding_ridge.predict(test_embeddings)
+            )
+
+            for model, predicted in outputs.items():
+
+                predicted = np.maximum(
+                    np.asarray(predicted, dtype=float),
+                    0
+                )
+
+                assert np.isfinite(predicted).all()
+
+                prediction_parts.append(pd.DataFrame({
+                    'project_id': pid,
+                    'model': model,
+                    'history_size': n,
+                    'regime': regime,
+                    'source_budget': (
+                        'none' if regime == 'LO'
+                        else 'fixed'
+                    ),
+                    'issue_id': test['issue_id'].to_numpy(),
+                    'actual': actual,
+                    'predicted': predicted,
+                    'absolute_error': np.abs(
+                        actual - predicted
+                    )
+                }))
+
+    print(f"Project {pid}: COMPLETED", flush=True)
+
+recent_predictions = pd.concat(
+    prediction_parts, ignore_index=True
+)
+
+keys = [
+    'project_id', 'model', 'history_size',
+    'regime', 'source_budget'
+]
+
+assert not recent_predictions.duplicated(
+    keys + ['issue_id']
+).any()
+
+recent_results = recent_predictions.groupby(keys).agg(
+    mae=('absolute_error', 'mean'),
+    mdae=('absolute_error', 'median'),
+    test_size=('issue_id', 'size')
+).reset_index()
+
+assert len(recent_results) == 720
+
+pair_keys = [
+    'project_id', 'model', 'history_size'
+]
+
+lo = recent_results.loc[
+    recent_results['regime'] == 'LO',
+    pair_keys + ['mae']
+].rename(columns={'mae': 'lo_mae'})
+
+recent_gains = recent_results.loc[
+    recent_results['regime'] != 'LO'
+].merge(
+    lo,
+    on=pair_keys,
+    validate='many_to_one'
+)
+
+recent_gains['absolute_gain'] = (
+    recent_gains['lo_mae'] - recent_gains['mae']
+)
+
+recent_gains['gain_pct'] = np.divide(
+    100 * recent_gains['absolute_gain'].to_numpy(),
+    recent_gains['lo_mae'].to_numpy(),
+    out=np.full(len(recent_gains), np.nan),
+    where=recent_gains['lo_mae'].to_numpy() > 0
+)
+
+assert len(recent_gains) == 480
+
+# Compare against the original first-n experiments
+original = pd.read_csv(
+    RESULTS / 'main_transfer_gains.csv'
+)
+
+comparison = recent_gains.merge(
+    original[keys + ['gain_pct']].rename(
+        columns={'gain_pct': 'first_gain_pct'}
+    ),
+    on=keys,
+    validate='one_to_one'
+)
+
+assert len(comparison) == 480
+
+comparison['gain_change'] = (
+    comparison['gain_pct'] -
+    comparison['first_gain_pct']
+)
+
+recent_predictions.to_csv(
+    RESULTS / 'recent_history_predictions.csv',
+    index=False
+)
+
+recent_results.to_csv(
+    RESULTS / 'recent_history_results.csv',
+    index=False
+)
+
+comparison.to_csv(
+    RESULTS / 'recent_history_comparison.csv',
+    index=False
+)
+
+print("\n=== RECENT HISTORY MEDIAN TRANSFER GAINS (%) ===\n")
+
+print(comparison.groupby([
+    'model', 'regime', 'history_size'
+])['gain_pct'].median().unstack().round(2).to_string())
+
+print("\n=== CHANGE FROM FIRST TO RECENT HISTORY ===\n")
+
+print(comparison.groupby([
+    'model', 'regime', 'history_size'
+])['gain_change'].median().unstack().round(2).to_string())
+
+print("\nEvaluations:", len(recent_results))
+print("Paired comparisons:", len(comparison))
+print("SVR convergence failures:", convergence_failures)
+
+print("\nRECENT HISTORY SENSITIVITY: COMPLETED")
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 73
+EXECUTION COUNT: 2
+======================================================================
+
+import pandas as pd
+import numpy as np
+import warnings
+import sklearn
+
+from pathlib import Path
+from google.colab import drive
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import Ridge
+from sklearn.svm import LinearSVR
+from sklearn.exceptions import ConvergenceWarning
+
+drive.mount('/content/drive')
+
+ROOT = Path('/content/drive/MyDrive/ColdStartSPE')
+RESULTS = ROOT / 'results'
+
+JOB_DIR = RESULTS / 'neo_baseline_jobs'
+JOB_DIR.mkdir(parents=True, exist_ok=True)
+
+SEED = 42
+HISTORY_GRID = [10, 25, 50, 100, 200]
+
+MODELS = [
+    'Median',
+    'TFIDF_Ridge',
+    'TFIDF_SVR'
+]
+
+# ==========================================
+# 1. LOAD FROZEN NEO DATA AND SPLITS
+# ==========================================
+
+neo = pd.read_csv(
+    ROOT / 'data/processed/neo_final_dataset.csv',
+    dtype={'issue_id': str}
+)
+
+manifest = pd.read_csv(
+    ROOT / 'configs/neo_split_manifest.csv',
+    dtype={'issue_id': str}
+)
+
+assert len(neo) == 4577
+assert neo['issue_id'].is_unique
+
+neo['title'] = neo['title'].fillna('')
+neo['description'] = neo['description'].fillna('')
+
+neo['text'] = (
+    neo['title'] + '\n' + neo['description']
+)
+
+neo = neo.set_index('issue_id', drop=False)
+
+targets = sorted(
+    manifest['target_project'].unique()
+)
+
+assert len(targets) == 6
+
+def get_split(pid, role):
+
+    ids = manifest.loc[
+        (manifest['target_project'] == pid) &
+        (manifest['role'] == role)
+    ].sort_values('order')['issue_id']
+
+    return neo.loc[ids].copy()
+
+print("=== NEO BASELINE EXPERIMENTS ===\n")
+
+print("Dataset records:", len(neo))
+print("Target projects:", len(targets))
+print("Models:", MODELS)
+print("History sizes:", HISTORY_GRID)
+print("Scikit-learn version:", sklearn.__version__)
+
+# ==========================================
+# 2. TRAINING WEIGHTS
+# ==========================================
+
+def training_weights(train, pid, regime):
+
+    weights = np.ones(len(train), dtype=float)
+
+    if regime != 'MIX-BAL':
+        return weights
+
+    project_ids = train['project_id'].to_numpy()
+
+    local_mask = project_ids == pid
+    source_mask = ~local_mask
+
+    source_projects = np.unique(
+        project_ids[source_mask]
+    )
+
+    assert local_mask.sum() > 0
+    assert len(source_projects) > 0
+
+    # Target receives 50% of total weight
+    weights[local_mask] = (
+        0.5 / local_mask.sum()
+    )
+
+    # Source projects share remaining 50%
+    for source_pid in source_projects:
+
+        mask = project_ids == source_pid
+
+        weights[mask] = (
+            0.5 /
+            len(source_projects) /
+            mask.sum()
+        )
+
+    assert np.isclose(
+        weights[local_mask].sum(), 0.5
+    )
+
+    assert np.isclose(
+        weights[source_mask].sum(), 0.5
+    )
+
+    # Normalize weights to mean 1
+    return weights / weights.mean()
+
+
+def weighted_median(values, weights):
+
+    order = np.argsort(values)
+
+    values = np.asarray(values)[order]
+    weights = np.asarray(weights)[order]
+
+    cumulative = np.cumsum(weights)
+    midpoint = weights.sum() / 2
+
+    idx = np.searchsorted(
+        cumulative, midpoint
+    )
+
+    if (
+        idx < len(values) - 1
+        and np.isclose(
+            cumulative[idx],
+            midpoint,
+            rtol=1e-12,
+            atol=1e-12
+        )
+    ):
+
+        return (
+            values[idx] + values[idx + 1]
+        ) / 2
+
+    return values[idx]
+
+# ==========================================
+# 3. MODEL FITTING
+# ==========================================
+
+def fit_predict(train, test, pid, regime, model):
+
+    y_train = train['storypoint'].to_numpy(
+        dtype=float
+    )
+
+    weights = training_weights(
+        train, pid, regime
+    )
+
+    convergence_warning = False
+
+    if model == 'Median':
+
+        value = weighted_median(
+            y_train, weights
+        )
+
+        predictions = np.full(
+            len(test), value
+        )
+
+    else:
+
+        vectorizer = TfidfVectorizer(
+            max_features=20000,
+            ngram_range=(1, 2),
+            sublinear_tf=True
+        )
+
+        X_train = vectorizer.fit_transform(
+            train['text']
+        )
+
+        X_test = vectorizer.transform(
+            test['text']
+        )
+
+        if model == 'TFIDF_Ridge':
+
+            estimator = Ridge(
+                alpha=1.0,
+                solver='lsqr'
+            )
+
+        elif model == 'TFIDF_SVR':
+
+            estimator = LinearSVR(
+                C=1.0,
+                epsilon=0.1,
+                max_iter=20000,
+                random_state=SEED,
+                dual=True
+            )
+
+        else:
+            raise ValueError(model)
+
+        with warnings.catch_warnings(
+            record=True
+        ) as caught:
+
+            warnings.simplefilter(
+                'always', ConvergenceWarning
+            )
+
+            estimator.fit(
+                X_train,
+                y_train,
+                sample_weight=weights
+            )
+
+        convergence_warning = any(
+            issubclass(
+                w.category, ConvergenceWarning
+            )
+            for w in caught
+        )
+
+        predictions = estimator.predict(
+            X_test
+        )
+
+    predictions = np.maximum(
+        predictions, 0
+    )
+
+    assert len(predictions) == len(test)
+    assert np.isfinite(predictions).all()
+
+    return predictions, convergence_warning
+
+# ==========================================
+# 4. DEFINE EXPERIMENTAL CONDITIONS
+# ==========================================
+
+def build_jobs(pid):
+
+    local = get_split(pid, 'local')
+    source_all = get_split(pid, 'source_all')
+    source_fixed = get_split(pid, 'source_fixed')
+
+    assert len(local) >= 200
+    assert len(source_fixed) == 2000
+
+    sources = {
+        'all': source_all,
+        'fixed': source_fixed
+    }
+
+    jobs = []
+
+    # Source-only: no labeled local history
+    for budget, source in sources.items():
+
+        jobs.append((
+            0, 'SO', budget, source
+        ))
+
+    # Local-only and mixed training
+    for n in HISTORY_GRID:
+
+        target_history = local.head(n).copy()
+
+        jobs.append((
+            n, 'LO', 'none', target_history
+        ))
+
+        for budget, source in sources.items():
+
+            mixed = pd.concat([
+                target_history,
+                source
+            ])
+
+            assert mixed['issue_id'].is_unique
+
+            jobs.append((
+                n, 'MIX', budget, mixed
+            ))
+
+            jobs.append((
+                n, 'MIX-BAL', budget, mixed
+            ))
+
+    assert len(jobs) == 27
+
+    return jobs
+
+# ==========================================
+# 5. EXECUTE WITH CHECKPOINTS
+# ==========================================
+
+prediction_parts = []
+
+completed_jobs = 0
+new_jobs = 0
+
+for pid in targets:
+
+    test = get_split(pid, 'test')
+    jobs = build_jobs(pid)
+
+    y_test = test['storypoint'].to_numpy(
+        dtype=float
+    )
+
+    test_ids = set(test['issue_id'])
+    test_hashes = set(test['text_hash'])
+
+    for model in MODELS:
+
+        checkpoint_path = (
+            JOB_DIR /
+            f'p{pid}_{model}.csv'
+        )
+
+        if checkpoint_path.exists():
+
+            saved = pd.read_csv(
+                checkpoint_path,
+                dtype={'issue_id': str}
+            )
+
+            condition_cols = [
+                'history_size',
+                'regime',
+                'source_budget'
+            ]
+
+            assert len(saved) == 27 * len(test)
+
+            assert not saved.duplicated(
+                condition_cols + ['issue_id']
+            ).any()
+
+            expected = {
+                (n, regime, budget)
+                for n, regime, budget, _ in jobs
+            }
+
+            actual = set(
+                saved[condition_cols]
+                .itertuples(index=False, name=None)
+            )
+
+            assert expected == actual
+
+            for _, g in saved.groupby(
+                condition_cols
+            ):
+
+                assert set(g['issue_id']) == test_ids
+
+                expected_y = test.loc[
+                    g['issue_id'], 'storypoint'
+                ].to_numpy(dtype=float)
+
+                assert np.allclose(
+                    g['actual'], expected_y
+                )
+
+                assert np.isfinite(
+                    g['predicted']
+                ).all()
+
+            prediction_parts.append(saved)
+
+            completed_jobs += 27
+
+            print(
+                f"RESTORED | Project {pid} | {model}",
+                flush=True
+            )
+
+            continue
+
+        current_predictions = []
+
+        for n, regime, budget, train in jobs:
+
+            # Repeat leakage checks before fitting
+            assert not (
+                set(train['issue_id']) & test_ids
+            )
+
+            assert not (
+                set(train['text_hash']) & test_hashes
+            )
+
+            assert (
+                pd.to_datetime(
+                    train['effective_estimation_date'],
+                    format='mixed', utc=True
+                ).max()
+                <
+                pd.to_datetime(
+                    test['effective_estimation_date'],
+                    format='mixed', utc=True
+                ).min()
+            )
+
+            pred, convergence = fit_predict(
+                train, test, pid, regime, model
+            )
+
+            frame = pd.DataFrame({
+                'project_id': pid,
+                'model': model,
+                'history_size': n,
+                'regime': regime,
+                'source_budget': budget,
+                'training_size': len(train),
+                'test_size': len(test),
+                'issue_id': test['issue_id'].to_numpy(),
+                'actual': y_test,
+                'predicted': pred,
+                'absolute_error': np.abs(y_test - pred),
+                'convergence_warning': convergence
+            })
+
+            current_predictions.append(frame)
+
+            completed_jobs += 1
+            new_jobs += 1
+
+        block = pd.concat(
+            current_predictions,
+            ignore_index=True
+        )
+
+        # Atomic checkpoint
+        temp = checkpoint_path.with_suffix('.tmp')
+
+        block.to_csv(temp, index=False)
+        temp.replace(checkpoint_path)
+
+        prediction_parts.append(block)
+
+        print(
+            f"COMPLETED | Project {pid} | {model}",
+            f"| Progress: {completed_jobs}/486",
+            flush=True
+        )
+
+# ==========================================
+# 6. CONSOLIDATE RESULTS
+# ==========================================
+
+predictions = pd.concat(
+    prediction_parts,
+    ignore_index=True
+)
+
+group_keys = [
+    'project_id',
+    'model',
+    'history_size',
+    'regime',
+    'source_budget'
+]
+
+assert not predictions.duplicated(
+    group_keys + ['issue_id']
+).any()
+
+predictions['absolute_error'] = np.abs(
+    predictions['actual'] -
+    predictions['predicted']
+)
+
+results = predictions.groupby(
+    group_keys, as_index=False
+).agg(
+    training_size=('training_size', 'first'),
+    test_size=('issue_id', 'size'),
+    mae=('absolute_error', 'mean'),
+    mdae=('absolute_error', 'median'),
+    convergence_warning=(
+        'convergence_warning', 'max'
+    )
+)
+
+assert len(results) == 486
+assert len(predictions) == 69174
+
+predictions.to_csv(
+    RESULTS / 'neo_baseline_predictions.csv',
+    index=False
+)
+
+results.to_csv(
+    RESULTS / 'neo_baseline_results.csv',
+    index=False
+)
+
+# ==========================================
+# 7. TRANSFER GAIN SUMMARY
+# ==========================================
+
+lo = results.loc[
+    results['regime'].eq('LO'),
+    ['project_id', 'model', 'history_size', 'mae']
+].rename(columns={
+    'mae': 'lo_mae'
+})
+
+gains = results.loc[
+    results['regime'].isin(['MIX', 'MIX-BAL'])
+].merge(
+    lo,
+    on=['project_id', 'model', 'history_size'],
+    validate='many_to_one'
+)
+
+gains['absolute_gain'] = (
+    gains['lo_mae'] - gains['mae']
+)
+
+gains['gain_pct'] = np.nan
+
+valid = gains['lo_mae'].gt(0)
+
+gains.loc[valid, 'gain_pct'] = (
+    100 *
+    gains.loc[valid, 'absolute_gain'] /
+    gains.loc[valid, 'lo_mae']
+)
+
+assert len(gains) == 360
+
+gains.to_csv(
+    RESULTS / 'neo_baseline_transfer_gains.csv',
+    index=False
+)
+
+print("\n=== LOCAL LEARNING CURVES ===\n")
+
+print(
+    results.loc[
+        results['regime'].eq('LO')
+    ].pivot_table(
+        index='history_size',
+        columns='model',
+        values='mae',
+        aggfunc='median'
+    ).round(4).to_string()
+)
+
+print("\n=== MEDIAN TRANSFER GAINS (%) ===\n")
+
+summary = gains.groupby([
+    'model',
+    'source_budget',
+    'regime',
+    'history_size'
+])['gain_pct'].median().unstack(
+    'history_size'
+)
+
+print(summary.round(2).to_string())
+
+print("\n=== FINAL EXPERIMENT SUMMARY ===\n")
+
+print("Target projects:", len(targets))
+print("Models:", len(MODELS))
+print("Completed evaluations:", len(results))
+print("New evaluations:", new_jobs)
+print("Prediction records:", len(predictions))
+print("Paired transfer comparisons:", len(gains))
+
+print(
+    "Convergence warnings:",
+    results['convergence_warning'].sum()
+)
+
+print(
+    "Undefined relative gains:",
+    gains['gain_pct'].isna().sum()
+)
+
+print("\nResults saved successfully.")
+print("NEO BASELINE EXPERIMENTS: COMPLETED")
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 74
+EXECUTION COUNT: 3
+======================================================================
+
+import pandas as pd
+import numpy as np
+import json
+import hashlib
+import sys
+import subprocess
+import importlib.util
+import importlib.metadata
+
+from pathlib import Path
+from google.colab import drive
+from sklearn.linear_model import Ridge
+
+drive.mount('/content/drive')
+
+ROOT = Path('/content/drive/MyDrive/ColdStartSPE')
+RESULTS = ROOT / 'results'
+PROCESSED = ROOT / 'data/processed'
+CONFIGS = ROOT / 'configs'
+
+SEED = 42
+HISTORY_GRID = [10, 25, 50, 100, 200]
+
+# ==========================================
+# 1. LOAD ORIGINAL EMBEDDING CONFIGURATION
+# ==========================================
+
+with open(CONFIGS / 'embedding_model.json') as f:
+    original_config = json.load(f)
+
+print("=== ORIGINAL TAWOS EMBEDDING CONFIG ===\n")
+print(json.dumps(original_config, indent=2))
+
+MODEL_NAME = 'sentence-transformers/all-MiniLM-L6-v2'
+
+REVISION = (
+    original_config.get('revision')
+    or original_config.get('model_revision')
+    or original_config.get('resolved_revision')
+    or original_config.get('commit_hash')
+)
+
+assert isinstance(REVISION, str) and REVISION, (
+    "Original pinned embedding revision not found."
+)
+
+assert REVISION not in ['main', 'latest'], (
+    "A pinned revision is required."
+)
+
+original_results = pd.read_csv(
+    RESULTS / 'embedding_results.csv'
+)
+
+model_names = original_results['model'].unique()
+
+assert len(model_names) == 1
+
+MODEL_LABEL = model_names[0]
+
+print("\nModel:", MODEL_NAME)
+print("Revision:", REVISION)
+print("Model label:", MODEL_LABEL)
+
+# ==========================================
+# 2. LOAD FROZEN NEO DATASET
+# ==========================================
+
+neo = pd.read_csv(
+    PROCESSED / 'neo_final_dataset.csv',
+    dtype={'issue_id': str}
+)
+
+manifest = pd.read_csv(
+    CONFIGS / 'neo_split_manifest.csv',
+    dtype={'issue_id': str}
+)
+
+assert len(neo) == 4577
+assert neo['issue_id'].is_unique
+
+neo['title'] = neo['title'].fillna('')
+neo['description'] = neo['description'].fillna('')
+
+neo['text'] = (
+    neo['title'] + '\n' + neo['description']
+)
+
+neo['embedding_row'] = np.arange(len(neo))
+
+neo = neo.set_index('issue_id', drop=False)
+
+targets = sorted(
+    manifest['target_project'].unique()
+)
+
+assert len(targets) == 6
+
+def get_split(pid, role):
+
+    ids = manifest.loc[
+        (manifest['target_project'] == pid) &
+        (manifest['role'] == role)
+    ].sort_values('order')['issue_id']
+
+    return neo.loc[ids].copy()
+
+# ==========================================
+# 3. GENERATE OR RESTORE EMBEDDINGS
+# ==========================================
+
+EMBEDDING_PATH = (
+    PROCESSED / 'neo_sentence_embeddings.npz'
+)
+
+META_PATH = (
+    CONFIGS / 'neo_embedding_model.json'
+)
+
+fingerprint = hashlib.sha256()
+
+fingerprint.update(MODEL_NAME.encode())
+fingerprint.update(REVISION.encode())
+
+fingerprint.update(
+    json.dumps(
+        original_config,
+        sort_keys=True
+    ).encode()
+)
+
+for issue_id, text in zip(
+    neo['issue_id'],
+    neo['text']
+):
+
+    fingerprint.update(
+        json.dumps(
+            [issue_id, text],
+            ensure_ascii=False
+        ).encode('utf-8')
+    )
+
+fingerprint = fingerprint.hexdigest()
+
+cache_valid = False
+
+if EMBEDDING_PATH.exists() and META_PATH.exists():
+
+    with open(META_PATH) as f:
+        saved_meta = json.load(f)
+
+    cache_valid = (
+        saved_meta.get('fingerprint') == fingerprint
+    )
+
+if cache_valid:
+
+    with np.load(
+        EMBEDDING_PATH,
+        allow_pickle=False
+    ) as cached:
+
+        embeddings = cached['embeddings']
+        cached_ids = cached['issue_ids']
+
+    assert np.array_equal(
+        cached_ids,
+        neo['issue_id'].to_numpy(dtype=str)
+    )
+
+    print("\nExisting NEO embeddings restored.")
+
+else:
+
+    if importlib.util.find_spec(
+        'sentence_transformers'
+    ) is None:
+
+        subprocess.check_call([
+            sys.executable,
+            '-m',
+            'pip',
+            'install',
+            '-q',
+            'sentence-transformers'
+        ])
+
+    import torch
+    from sentence_transformers import SentenceTransformer
+
+    device = (
+        'cuda'
+        if torch.cuda.is_available()
+        else 'cpu'
+    )
+
+    print("\n=== GENERATING NEO EMBEDDINGS ===\n")
+    print("Device:", device)
+
+    encoder = SentenceTransformer(
+        MODEL_NAME,
+        revision=REVISION,
+        device=device
+    )
+
+    if original_config.get('max_seq_length') is not None:
+
+        encoder.max_seq_length = int(
+            original_config['max_seq_length']
+        )
+
+    embeddings = encoder.encode(
+        neo['text'].tolist(),
+        batch_size=32,
+        show_progress_bar=True,
+        normalize_embeddings=True,
+        convert_to_numpy=True
+    ).astype(np.float32)
+
+    assert embeddings.shape == (4577, 384)
+    assert np.isfinite(embeddings).all()
+
+    # Atomic embedding checkpoint
+    temporary = EMBEDDING_PATH.with_suffix('.tmp')
+
+    with open(temporary, 'wb') as f:
+
+        np.savez_compressed(
+            f,
+            issue_ids=neo['issue_id'].to_numpy(
+                dtype=str
+            ),
+            embeddings=embeddings
+        )
+
+    temporary.replace(EMBEDDING_PATH)
+
+    metadata = {
+        'model': MODEL_NAME,
+        'revision': REVISION,
+        'fingerprint': fingerprint,
+        'records': len(neo),
+        'dimensions': int(embeddings.shape[1]),
+        'normalize_embeddings': True,
+        'max_seq_length': int(encoder.max_seq_length),
+        'device': device,
+        'sentence_transformers_version':
+            importlib.metadata.version(
+                'sentence-transformers'
+            ),
+        'transformers_version':
+            importlib.metadata.version('transformers'),
+        'torch_version': str(torch.__version__)
+    }
+
+    with open(META_PATH, 'w') as f:
+        json.dump(metadata, f, indent=2)
+
+    del encoder
+
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+assert embeddings.shape == (4577, 384)
+assert np.isfinite(embeddings).all()
+
+norms = np.linalg.norm(
+    embeddings, axis=1
+)
+
+assert np.allclose(
+    norms, 1.0, atol=1e-4
+)
+
+print("\n=== EMBEDDING VALIDATION ===\n")
+print("Embedding shape:", embeddings.shape)
+print("Finite values: PASSED")
+print("Normalization: PASSED")
+print("Embedding checkpoint: SAVED")
+
+# ==========================================
+# 4. TRAINING WEIGHTS
+# ==========================================
+
+def training_weights(train, pid, regime):
+
+    weights = np.ones(
+        len(train), dtype=float
+    )
+
+    if regime != 'MIX-BAL':
+        return weights
+
+    project_ids = train['project_id'].to_numpy()
+
+    local_mask = project_ids == pid
+    source_mask = ~local_mask
+
+    source_projects = np.unique(
+        project_ids[source_mask]
+    )
+
+    assert local_mask.sum() > 0
+    assert len(source_projects) > 0
+
+    weights[local_mask] = (
+        0.5 / local_mask.sum()
+    )
+
+    for source_pid in source_projects:
+
+        mask = project_ids == source_pid
+
+        weights[mask] = (
+            0.5 /
+            len(source_projects) /
+            mask.sum()
+        )
+
+    assert np.isclose(
+        weights[local_mask].sum(), 0.5
+    )
+
+    assert np.isclose(
+        weights[source_mask].sum(), 0.5
+    )
+
+    return weights / weights.mean()
+
+# ==========================================
+# 5. BUILD EXPERIMENTAL CONDITIONS
+# ==========================================
+
+def build_jobs(pid):
+
+    local = get_split(pid, 'local')
+
+    sources = {
+        'all': get_split(pid, 'source_all'),
+        'fixed': get_split(pid, 'source_fixed')
+    }
+
+    assert len(local) >= 200
+    assert len(sources['fixed']) == 2000
+
+    jobs = []
+
+    for budget, source in sources.items():
+
+        jobs.append((
+            0, 'SO', budget, source
+        ))
+
+    for n in HISTORY_GRID:
+
+        history = local.head(n).copy()
+
+        jobs.append((
+            n, 'LO', 'none', history
+        ))
+
+        for budget, source in sources.items():
+
+            mixed = pd.concat([
+                history, source
+            ])
+
+            jobs.append((
+                n, 'MIX', budget, mixed
+            ))
+
+            jobs.append((
+                n, 'MIX-BAL', budget, mixed
+            ))
+
+    assert len(jobs) == 27
+
+    return jobs
+
+# ==========================================
+# 6. EMBEDDING RIDGE EXPERIMENTS
+# ==========================================
+
+prediction_parts = []
+
+completed = 0
+
+print("\n=== NEO EMBEDDING RIDGE EXPERIMENTS ===\n")
+
+for pid in targets:
+
+    test = get_split(pid, 'test')
+
+    test_ids = set(test['issue_id'])
+    test_hashes = set(test['text_hash'])
+
+    X_test = embeddings[
+        test['embedding_row'].to_numpy()
+    ]
+
+    y_test = test['storypoint'].to_numpy(
+        dtype=float
+    )
+
+    cutoff = pd.to_datetime(
+        test['effective_estimation_date'],
+        format='mixed',
+        utc=True
+    ).min()
+
+    for n, regime, budget, train in build_jobs(pid):
+
+        assert train['issue_id'].is_unique
+
+        assert not (
+            set(train['issue_id']) & test_ids
+        )
+
+        assert not (
+            set(train['text_hash']) & test_hashes
+        )
+
+        assert pd.to_datetime(
+            train['effective_estimation_date'],
+            format='mixed',
+            utc=True
+        ).lt(cutoff).all()
+
+        X_train = embeddings[
+            train['embedding_row'].to_numpy()
+        ]
+
+        y_train = train['storypoint'].to_numpy(
+            dtype=float
+        )
+
+        weights = training_weights(
+            train, pid, regime
+        )
+
+        estimator = Ridge(
+            alpha=1.0,
+            solver='lsqr'
+        )
+
+        estimator.fit(
+            X_train,
+            y_train,
+            sample_weight=weights
+        )
+
+        predictions = np.maximum(
+            estimator.predict(X_test),
+            0
+        )
+
+        assert np.isfinite(predictions).all()
+
+        frame = pd.DataFrame({
+            'project_id': pid,
+            'model': MODEL_LABEL,
+            'history_size': n,
+            'regime': regime,
+            'source_budget': budget,
+            'training_size': len(train),
+            'test_size': len(test),
+            'issue_id': test['issue_id'].to_numpy(),
+            'actual': y_test,
+            'predicted': predictions,
+            'absolute_error': np.abs(
+                y_test - predictions
+            )
+        })
+
+        prediction_parts.append(frame)
+
+        completed += 1
+
+    print(
+        f"Project {pid}: COMPLETED",
+        f"| Progress: {completed}/162",
+        flush=True
+    )
+
+# ==========================================
+# 7. CONSOLIDATE RESULTS
+# ==========================================
+
+predictions = pd.concat(
+    prediction_parts,
+    ignore_index=True
+)
+
+group_keys = [
+    'project_id',
+    'model',
+    'history_size',
+    'regime',
+    'source_budget'
+]
+
+assert not predictions.duplicated(
+    group_keys + ['issue_id']
+).any()
+
+predictions['absolute_error'] = np.abs(
+    predictions['actual'] -
+    predictions['predicted']
+)
+
+results = predictions.groupby(
+    group_keys,
+    as_index=False
+).agg(
+    training_size=('training_size', 'first'),
+    test_size=('issue_id', 'size'),
+    mae=('absolute_error', 'mean'),
+    mdae=('absolute_error', 'median')
+)
+
+assert len(results) == 162
+assert len(predictions) == 23058
+
+# Check experimental parity with baseline runs
+
+baseline = pd.read_csv(
+    RESULTS / 'neo_baseline_results.csv'
+)
+
+condition_keys = [
+    'project_id',
+    'history_size',
+    'regime',
+    'source_budget'
+]
+
+reference = baseline.loc[
+    baseline['model'].eq('Median'),
+    condition_keys + [
+        'training_size', 'test_size'
+    ]
+]
+
+comparison = results.merge(
+    reference,
+    on=condition_keys,
+    suffixes=('_embedding', '_baseline'),
+    validate='one_to_one'
+)
+
+assert len(comparison) == 162
+
+for col in ['training_size', 'test_size']:
+
+    assert comparison[
+        col + '_embedding'
+    ].eq(
+        comparison[col + '_baseline']
+    ).all()
+
+predictions.to_csv(
+    RESULTS / 'neo_embedding_predictions.csv',
+    index=False
+)
+
+results.to_csv(
+    RESULTS / 'neo_embedding_results.csv',
+    index=False
+)
+
+# ==========================================
+# 8. CALCULATE TRANSFER GAINS
+# ==========================================
+
+lo = results.loc[
+    results['regime'].eq('LO'),
+    [
+        'project_id',
+        'model',
+        'history_size',
+        'mae'
+    ]
+].rename(columns={
+    'mae': 'lo_mae'
+})
+
+gains = results.loc[
+    results['regime'].isin([
+        'MIX', 'MIX-BAL'
+    ])
+].merge(
+    lo,
+    on=[
+        'project_id',
+        'model',
+        'history_size'
+    ],
+    validate='many_to_one'
+)
+
+gains['absolute_gain'] = (
+    gains['lo_mae'] - gains['mae']
+)
+
+gains['gain_pct'] = np.nan
+
+valid = gains['lo_mae'].gt(0)
+
+gains.loc[valid, 'gain_pct'] = (
+    100 *
+    gains.loc[valid, 'absolute_gain'] /
+    gains.loc[valid, 'lo_mae']
+)
+
+assert len(gains) == 120
+
+gains.to_csv(
+    RESULTS / 'neo_embedding_transfer_gains.csv',
+    index=False
+)
+
+# ==========================================
+# 9. FINAL SUMMARY
+# ==========================================
+
+print("\n=== LOCAL LEARNING CURVE ===\n")
+
+print(
+    results.loc[
+        results['regime'].eq('LO')
+    ].groupby(
+        'history_size'
+    )['mae'].median().round(4).to_string()
+)
+
+print("\n=== MEDIAN TRANSFER GAINS (%) ===\n")
+
+print(
+    gains.groupby([
+        'source_budget',
+        'regime',
+        'history_size'
+    ])['gain_pct'].median().unstack(
+        'history_size'
+    ).round(2).to_string()
+)
+
+print("\n=== FINAL EXPERIMENT SUMMARY ===\n")
+
+print("Target projects:", len(targets))
+print("Embedding records:", len(embeddings))
+print("Embedding dimensions:", embeddings.shape[1])
+print("Completed evaluations:", len(results))
+print("Prediction records:", len(predictions))
+print("Paired transfer comparisons:", len(gains))
+
+print(
+    "Undefined relative gains:",
+    gains['gain_pct'].isna().sum()
+)
+
+print("Baseline experimental parity: PASSED")
+print("Temporal leakage checks: PASSED")
+print("Exact duplicate leakage checks: PASSED")
+
+print("\nResults saved successfully.")
+print("NEO EMBEDDING EXPERIMENTS: COMPLETED")
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 84
+EXECUTION COUNT: 8
+======================================================================
+
+import pandas as pd
+import numpy as np
+import warnings
+import json
+
+from pathlib import Path
+from itertools import product
+from google.colab import drive
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import Ridge
+from sklearn.svm import LinearSVR
+from sklearn.exceptions import ConvergenceWarning
+
+drive.mount('/content/drive')
+
+ROOT = Path('/content/drive/MyDrive/ColdStartSPE')
+RESULTS = ROOT / 'results'
+PROCESSED = ROOT / 'data/processed'
+CONFIGS = ROOT / 'configs'
+
+SEED = 42
+B = 10000
+
+HISTORY_GRID = [10, 25, 50, 100, 200]
+
+MODELS = [
+    'Median',
+    'TFIDF_Ridge',
+    'TFIDF_SVR',
+    'Embedding_Ridge'
+]
+
+REGIMES = ['LO', 'MIX', 'MIX-BAL']
+
+KEYS = [
+    'project_id',
+    'model',
+    'history_size',
+    'regime',
+    'source_budget'
+]
+
+# ==========================================
+# 1. LOAD FROZEN DATA AND EMBEDDINGS
+# ==========================================
+
+neo = pd.read_csv(
+    PROCESSED / 'neo_final_dataset.csv',
+    dtype={'issue_id': str},
+    low_memory=False
+)
+
+manifest = pd.read_csv(
+    CONFIGS / 'neo_split_manifest.csv',
+    dtype={'issue_id': str}
+)
+
+neo['title'] = neo['title'].fillna('')
+neo['description'] = neo['description'].fillna('')
+
+neo['text'] = (
+    neo['title'] + '\n' + neo['description']
+)
+
+neo['effective_estimation_date'] = pd.to_datetime(
+    neo['effective_estimation_date'],
+    format='mixed',
+    utc=True
+)
+
+assert len(neo) == 4577
+assert neo['issue_id'].is_unique
+
+with np.load(
+    PROCESSED / 'neo_sentence_embeddings.npz',
+    allow_pickle=False
+) as saved:
+
+    embeddings = saved['embeddings']
+    embedding_ids = saved['issue_ids'].astype(str)
+
+assert embeddings.shape == (4577, 384)
+assert np.isfinite(embeddings).all()
+
+assert np.allclose(
+    np.linalg.norm(embeddings, axis=1),
+    1.0,
+    atol=1e-4
+)
+
+assert set(embedding_ids) == set(neo['issue_id'])
+
+embedding_index = pd.Series(
+    np.arange(len(embedding_ids)),
+    index=embedding_ids
+)
+
+neo['embedding_row'] = neo['issue_id'].map(
+    embedding_index
+)
+
+assert neo['embedding_row'].notna().all()
+
+neo['embedding_row'] = neo[
+    'embedding_row'
+].astype(int)
+
+neo = neo.set_index('issue_id', drop=False)
+
+targets = sorted(
+    manifest['target_project'].unique()
+)
+
+assert len(targets) == 6
+
+def get_split(pid, role):
+
+    ids = manifest.loc[
+        manifest['target_project'].eq(pid) &
+        manifest['role'].eq(role)
+    ].sort_values('order')['issue_id']
+
+    return neo.loc[ids].copy()
+
+
+print("=== NEO RECENT-HISTORY SENSITIVITY ===\n")
+
+print("Target projects:", len(targets))
+print("Estimators:", MODELS)
+print("Existing embeddings: RESTORED")
+
+# ==========================================
+# 2. ORIGINAL TRAINING WEIGHTS
+# ==========================================
+
+def training_weights(train, pid, regime):
+
+    weights = np.ones(len(train), dtype=float)
+
+    if regime != 'MIX-BAL':
+        return weights
+
+    mask = train['project_id'].eq(pid).to_numpy()
+
+    counts = train.loc[
+        ~mask, 'project_id'
+    ].value_counts()
+
+    weights[mask] = 0.5 / mask.sum()
+
+    weights[~mask] = train.loc[
+        ~mask, 'project_id'
+    ].map(
+        0.5 / (len(counts) * counts)
+    ).to_numpy()
+
+    assert np.isclose(weights[mask].sum(), 0.5)
+    assert np.isclose(weights[~mask].sum(), 0.5)
+
+    return weights / weights.mean()
+
+
+def weighted_median(values, weights):
+
+    order = np.argsort(values)
+
+    values = np.asarray(values)[order]
+    weights = np.asarray(weights)[order]
+
+    cumulative = np.cumsum(weights)
+    midpoint = weights.sum() / 2
+
+    idx = np.searchsorted(
+        cumulative,
+        midpoint
+    )
+
+    if (
+        idx < len(values) - 1
+        and np.isclose(
+            cumulative[idx],
+            midpoint,
+            rtol=1e-12,
+            atol=1e-12
+        )
+    ):
+
+        return (
+            values[idx] + values[idx + 1]
+        ) / 2
+
+    return values[idx]
+
+# ==========================================
+# 3. FIT ORIGINAL BASELINE MODELS
+# ==========================================
+
+def fit_predict(train, test, pid, regime, model):
+
+    y = train['storypoint'].to_numpy(dtype=float)
+
+    w = training_weights(
+        train, pid, regime
+    )
+
+    convergence_warning = False
+
+    if model == 'Median':
+
+        predictions = np.full(
+            len(test),
+            weighted_median(y, w)
+        )
+
+    else:
+
+        if model == 'Embedding_Ridge':
+
+            X_train = embeddings[
+                train['embedding_row'].to_numpy()
+            ]
+
+            X_test = embeddings[
+                test['embedding_row'].to_numpy()
+            ]
+
+        else:
+
+            vectorizer = TfidfVectorizer(
+                max_features=20000,
+                ngram_range=(1, 2),
+                sublinear_tf=True
+            )
+
+            X_train = vectorizer.fit_transform(
+                train['text']
+            )
+
+            X_test = vectorizer.transform(
+                test['text']
+            )
+
+        if model == 'TFIDF_SVR':
+
+            estimator = LinearSVR(
+                C=1.0,
+                epsilon=0.1,
+                max_iter=20000,
+                random_state=SEED,
+                dual=True
+            )
+
+        else:
+
+            estimator = Ridge(
+                alpha=1.0,
+                solver='lsqr'
+            )
+
+        with warnings.catch_warnings(
+            record=True
+        ) as caught:
+
+            warnings.simplefilter(
+                'always',
+                ConvergenceWarning
+            )
+
+            estimator.fit(
+                X_train,
+                y,
+                sample_weight=w
+            )
+
+        convergence_warning = any(
+            issubclass(
+                x.category,
+                ConvergenceWarning
+            )
+            for x in caught
+        )
+
+        predictions = estimator.predict(
+            X_test
+        )
+
+    predictions = np.maximum(
+        predictions,
+        0
+    )
+
+    assert np.isfinite(predictions).all()
+
+    return predictions, convergence_warning
+
+# ==========================================
+# 4. RECENT-HISTORY EXPERIMENTS
+# ==========================================
+
+prediction_parts = []
+history_records = []
+
+completed = 0
+
+for pid in targets:
+
+    local = get_split(pid, 'local')
+    source = get_split(pid, 'source_fixed')
+    test = get_split(pid, 'test')
+
+    assert len(local) >= 200
+    assert len(source) == 2000
+
+    assert local[
+        'effective_estimation_date'
+    ].is_monotonic_increasing
+
+    cutoff = test[
+        'effective_estimation_date'
+    ].min()
+
+    test_ids = set(test['issue_id'])
+    test_hashes = set(test['text_hash'])
+
+    actual = test['storypoint'].to_numpy(
+        dtype=float
+    )
+
+    for n in HISTORY_GRID:
+
+        first = local.head(n)
+        recent = local.tail(n).copy()
+
+        history_records.append({
+            'project_id': pid,
+            'history_size': n,
+            'first_recent_overlap': len(
+                set(first['issue_id']) &
+                set(recent['issue_id'])
+            ),
+            'first_last_estimation':
+                first['effective_estimation_date'].max(),
+            'recent_first_estimation':
+                recent['effective_estimation_date'].min(),
+            'recent_last_estimation':
+                recent['effective_estimation_date'].max(),
+            'test_cutoff': cutoff
+        })
+
+        mixed = pd.concat([
+            recent,
+            source
+        ])
+
+        for regime in REGIMES:
+
+            if regime == 'LO':
+
+                train = recent
+                budget = 'none'
+
+            else:
+
+                train = mixed
+                budget = 'fixed'
+
+            assert train['issue_id'].is_unique
+
+            assert not (
+                set(train['issue_id']) & test_ids
+            )
+
+            assert not (
+                set(train['text_hash']) & test_hashes
+            )
+
+            assert train[
+                'effective_estimation_date'
+            ].lt(cutoff).all()
+
+            for model in MODELS:
+
+                predicted, warning = fit_predict(
+                    train,
+                    test,
+                    pid,
+                    regime,
+                    model
+                )
+
+                frame = pd.DataFrame({
+                    'project_id': pid,
+                    'model': model,
+                    'history_size': n,
+                    'regime': regime,
+                    'source_budget': budget,
+                    'training_size': len(train),
+                    'test_size': len(test),
+                    'issue_id':
+                        test['issue_id'].to_numpy(),
+                    'actual': actual,
+                    'predicted': predicted,
+                    'absolute_error':
+                        np.abs(actual - predicted),
+                    'convergence_warning': warning
+                })
+
+                prediction_parts.append(frame)
+
+                completed += 1
+
+    print(
+        f"Project {pid}: COMPLETED",
+        f"| Progress: {completed}/360",
+        flush=True
+    )
+
+recent_pred = pd.concat(
+    prediction_parts,
+    ignore_index=True
+)
+
+assert len(recent_pred) == 51240
+
+assert not recent_pred.duplicated(
+    KEYS + ['issue_id']
+).any()
+
+recent_results = recent_pred.groupby(
+    KEYS,
+    as_index=False
+).agg(
+    training_size=('training_size', 'first'),
+    test_size=('issue_id', 'size'),
+    mae=('absolute_error', 'mean'),
+    mdae=('absolute_error', 'median'),
+    convergence_warning=(
+        'convergence_warning', 'max'
+    )
+)
+
+assert len(recent_results) == 360
+
+recent_pred.to_csv(
+    RESULTS / 'neo_recent_history_predictions.csv',
+    index=False
+)
+
+recent_results.to_csv(
+    RESULTS / 'neo_recent_history_results.csv',
+    index=False
+)
+
+pd.DataFrame(history_records).to_csv(
+    RESULTS / 'neo_recent_history_selection_audit.csv',
+    index=False
+)
+
+print("\nRecent-history experiments: COMPLETED")
+
+# ==========================================
+# 5. LOAD ORIGINAL FIRST-HISTORY RESULTS
+# ==========================================
+
+first_pred = pd.read_csv(
+    RESULTS / 'neo_main_predictions.csv',
+    dtype={'issue_id': str},
+    usecols=KEYS + [
+        'issue_id',
+        'actual',
+        'predicted'
+    ]
+)
+
+first_pred = first_pred.loc[
+    first_pred['model'].isin(MODELS) &
+    first_pred['history_size'].isin(HISTORY_GRID) &
+    (
+        first_pred['regime'].eq('LO') |
+        (
+            first_pred['regime'].isin(['MIX', 'MIX-BAL']) &
+            first_pred['source_budget'].eq('fixed')
+        )
+    )
+].copy()
+
+first_pred['absolute_error'] = np.abs(
+    first_pred['actual'] -
+    first_pred['predicted']
+)
+
+PAIR_KEYS = KEYS + ['issue_id']
+
+paired = first_pred[
+    PAIR_KEYS + ['actual', 'absolute_error']
+].merge(
+    recent_pred[
+        PAIR_KEYS + ['actual', 'absolute_error']
+    ],
+    on=PAIR_KEYS,
+    suffixes=('_first', '_recent'),
+    validate='one_to_one'
+)
+
+assert len(first_pred) == len(recent_pred)
+assert len(paired) == 51240
+
+assert np.allclose(
+    paired['actual_first'],
+    paired['actual_recent']
+)
+
+print("\nFirst/recent test pairing: VERIFIED")
+
+# ==========================================
+# 6. PREPARE BOOTSTRAP CONDITIONS
+# ==========================================
+
+conditions = list(product(
+    MODELS,
+    HISTORY_GRID,
+    REGIMES
+))
+
+transfer_conditions = sorted(product(
+    MODELS,
+    ['MIX', 'MIX-BAL'],
+    HISTORY_GRID
+))
+
+C = len(transfer_conditions)
+P = len(targets)
+
+assert C == 40
+
+condition_index = {
+    c: i for i, c in enumerate(conditions)
+}
+
+lo_columns = np.array([
+    condition_index[(model, n, 'LO')]
+    for model, regime, n in transfer_conditions
+])
+
+mix_columns = np.array([
+    condition_index[(model, n, regime)]
+    for model, regime, n in transfer_conditions
+])
+
+# Metrics:
+# 0 = first-history relative transfer gain
+# 1 = recent-history relative transfer gain
+# 2 = paired change in relative transfer gain
+# 3 = recent-history absolute transfer gain
+
+def calculate_effects(first_mae, recent_mae):
+
+    f_lo = first_mae[..., lo_columns]
+    f_mix = first_mae[..., mix_columns]
+
+    r_lo = recent_mae[..., lo_columns]
+    r_mix = recent_mae[..., mix_columns]
+
+    first_absolute = f_lo - f_mix
+    recent_absolute = r_lo - r_mix
+
+    first_relative = np.divide(
+        100 * first_absolute,
+        f_lo,
+        out=np.full_like(first_absolute, np.nan),
+        where=f_lo > 0
+    )
+
+    recent_relative = np.divide(
+        100 * recent_absolute,
+        r_lo,
+        out=np.full_like(recent_absolute, np.nan),
+        where=r_lo > 0
+    )
+
+    return np.stack([
+        first_relative,
+        recent_relative,
+        recent_relative - first_relative,
+        recent_absolute
+    ], axis=-1)
+
+# ==========================================
+# 7. PAIRED HIERARCHICAL BOOTSTRAP
+# ==========================================
+
+rng = np.random.default_rng(SEED)
+
+project_draws = rng.integers(
+    0, P,
+    size=(B, P)
+)
+
+draws = np.full(
+    (B, P, C, 4),
+    np.nan
+)
+
+observed = np.full(
+    (P, C, 4),
+    np.nan
+)
+
+print("\n=== PAIRED RECENCY BOOTSTRAP ===\n")
+
+for p_index, pid in enumerate(targets):
+
+    block = paired.loc[
+        paired['project_id'].eq(pid)
+    ]
+
+    ordered_columns = pd.MultiIndex.from_tuples(
+        conditions,
+        names=[
+            'model',
+            'history_size',
+            'regime'
+        ]
+    )
+
+    matrices = []
+
+    for period in ['first', 'recent']:
+
+        matrix = block.pivot(
+            index='issue_id',
+            columns=[
+                'model',
+                'history_size',
+                'regime'
+            ],
+            values=f'absolute_error_{period}'
+        )
+
+        matrix = matrix.reindex(
+            columns=ordered_columns
+        ).sort_index()
+
+        matrices.append(matrix)
+
+    assert matrices[0].index.equals(
+        matrices[1].index
+    )
+
+    first_errors = matrices[0].to_numpy(float)
+    recent_errors = matrices[1].to_numpy(float)
+
+    assert np.isfinite(first_errors).all()
+    assert np.isfinite(recent_errors).all()
+
+    N = len(first_errors)
+
+    observed[p_index] = calculate_effects(
+        first_errors.mean(axis=0),
+        recent_errors.mean(axis=0)
+    )
+
+    combined = np.concatenate([
+        first_errors,
+        recent_errors
+    ], axis=1)
+
+    rows, slots = np.where(
+        project_draws == p_index
+    )
+
+    for start in range(0, len(rows), 500):
+
+        end = min(
+            start + 500,
+            len(rows)
+        )
+
+        counts = rng.multinomial(
+            N,
+            np.full(N, 1.0 / N),
+            size=end - start
+        )
+
+        boot_mae = counts @ combined / N
+
+        f_mae = boot_mae[:, :len(conditions)]
+        r_mae = boot_mae[:, len(conditions):]
+
+        effects = calculate_effects(
+            f_mae,
+            r_mae
+        )
+
+        draws[
+            rows[start:end],
+            slots[start:end],
+            :,
+            :
+        ] = effects
+
+    print(
+        f"Project {pid}: BOOTSTRAP COMPLETED",
+        flush=True
+    )
+
+point = np.median(
+    observed,
+    axis=0
+)
+
+boot = np.median(
+    draws,
+    axis=1
+)
+
+del draws
+
+assert np.isfinite(point).all()
+assert np.isfinite(boot[..., 3]).all()
+
+# ==========================================
+# 8. PROJECT-LEVEL PAIRED COMPARISONS
+# ==========================================
+
+project_records = []
+
+for p_index, pid in enumerate(targets):
+
+    for i, (model, regime, n) in enumerate(
+        transfer_conditions
+    ):
+
+        project_records.append({
+            'project_id': pid,
+            'model': model,
+            'source_budget': 'fixed',
+            'regime': regime,
+            'history_size': n,
+            'first_gain_pct':
+                observed[p_index, i, 0],
+            'recent_gain_pct':
+                observed[p_index, i, 1],
+            'paired_change_pp':
+                observed[p_index, i, 2],
+            'recent_absolute_gain':
+                observed[p_index, i, 3]
+        })
+
+project_comparison = pd.DataFrame(
+    project_records
+)
+
+assert len(project_comparison) == 240
+
+project_comparison.to_csv(
+    RESULTS / 'neo_recent_history_comparison.csv',
+    index=False
+)
+
+# ==========================================
+# 9. SIMULTANEOUS CONFIDENCE INTERVALS
+# ==========================================
+
+metric_names = [
+    'first_gain',
+    'recent_gain',
+    'paired_change',
+    'recent_absolute_gain'
+]
+
+summary = pd.DataFrame(
+    transfer_conditions,
+    columns=[
+        'model',
+        'regime',
+        'history_size'
+    ]
+)
+
+summary['source_budget'] = 'fixed'
+
+for j, metric in enumerate(metric_names):
+
+    summary[metric] = point[:, j]
+
+    for i in range(C):
+
+        values = boot[:, i, j]
+        values = values[np.isfinite(values)]
+
+        summary.loc[i, metric + '_valid'] = len(values)
+
+        if len(values):
+
+            lower, upper = np.percentile(
+                values,
+                [2.5, 97.5]
+            )
+
+            summary.loc[i, metric + '_ci_lower'] = lower
+            summary.loc[i, metric + '_ci_upper'] = upper
+
+    for _, curve in summary.groupby(
+        ['model', 'regime']
+    ):
+
+        idx = curve.sort_values(
+            'history_size'
+        ).index.to_numpy()
+
+        assert len(idx) == 5
+
+        samples = boot[:, idx, j]
+
+        valid = np.isfinite(
+            samples
+        ).all(axis=1)
+
+        summary.loc[
+            idx, metric + '_curve_valid'
+        ] = valid.sum()
+
+        if valid.any():
+
+            deviations = np.max(
+                np.abs(
+                    samples[valid] -
+                    point[idx, j]
+                ),
+                axis=1
+            )
+
+            radius = np.percentile(
+                deviations,
+                95
+            )
+
+        else:
+
+            radius = np.nan
+
+        summary.loc[
+            idx, metric + '_sim_lower'
+        ] = point[idx, j] - radius
+
+        summary.loc[
+            idx, metric + '_sim_upper'
+        ] = point[idx, j] + radius
+
+
+def classify(lower, upper, margin):
+
+    if not np.isfinite([lower, upper]).all():
+        return 'inconclusive'
+
+    if lower > margin:
+        return 'positive'
+
+    if upper < -margin:
+        return 'negative'
+
+    if lower >= -margin and upper <= margin:
+        return 'negligible'
+
+    return 'inconclusive'
+
+
+for metric, margin in [
+    ('first_gain', 5.0),
+    ('recent_gain', 5.0),
+    ('recent_absolute_gain', 0.10)
+]:
+
+    summary[metric + '_class'] = [
+        classify(l, u, margin)
+        if valid == B else 'inconclusive'
+        for l, u, valid in zip(
+            summary[metric + '_sim_lower'],
+            summary[metric + '_sim_upper'],
+            summary[metric + '_curve_valid']
+        )
+    ]
+
+# Test whether recency changes transfer benefit.
+# This is a zero-effect contrast rather than
+# a practical-equivalence classification.
+
+summary['paired_change_class'] = np.where(
+    summary['paired_change_curve_valid'].eq(B) &
+    summary['paired_change_sim_lower'].gt(0),
+    'increased',
+    np.where(
+        summary['paired_change_curve_valid'].eq(B) &
+        summary['paired_change_sim_upper'].lt(0),
+        'decreased',
+        'inconclusive'
+    )
+)
+
+assert len(summary) == 40
+
+summary.to_csv(
+    RESULTS / 'neo_recent_history_bootstrap_summary.csv',
+    index=False
+)
+
+np.savez_compressed(
+    RESULTS / 'neo_recent_history_bootstrap_samples.npz',
+    samples=boot,
+    project_draws=project_draws,
+    conditions=np.asarray(
+        transfer_conditions,
+        dtype=str
+    ),
+    metrics=np.asarray(
+        metric_names,
+        dtype=str
+    )
+)
+
+# ==========================================
+# 10. FINAL REPORT
+# ==========================================
+
+print("\n=== RECENT-HISTORY TRANSFER GAINS (%) ===\n")
+
+print(summary.pivot_table(
+    index=['model', 'regime'],
+    columns='history_size',
+    values='recent_gain'
+).round(3).to_string())
+
+print("\n=== PAIRED RECENCY EFFECT (PP) ===\n")
+
+print(summary.pivot_table(
+    index=['model', 'regime'],
+    columns='history_size',
+    values='paired_change'
+).round(3).to_string())
+
+print("\n=== SIMULTANEOUS CLASSIFICATIONS ===")
+
+for col in [
+    'first_gain_class',
+    'recent_gain_class',
+    'recent_absolute_gain_class',
+    'paired_change_class'
+]:
+
+    print("\n", col)
+
+    print(
+        summary[col].value_counts().to_string()
+    )
+
+print("\n=== ESTABLISHED RECENCY OR TRANSFER EFFECTS ===\n")
+
+established = summary.loc[
+    summary['recent_gain_class'].ne('inconclusive') |
+    summary['recent_absolute_gain_class'].ne('inconclusive') |
+    summary['paired_change_class'].ne('inconclusive')
+]
+
+if established.empty:
+
+    print("None")
+
+else:
+
+    print(established[[
+        'model',
+        'regime',
+        'history_size',
+        'first_gain',
+        'recent_gain',
+        'recent_gain_sim_lower',
+        'recent_gain_sim_upper',
+        'recent_gain_class',
+        'recent_absolute_gain',
+        'recent_absolute_gain_sim_lower',
+        'recent_absolute_gain_sim_upper',
+        'recent_absolute_gain_class',
+        'paired_change',
+        'paired_change_sim_lower',
+        'paired_change_sim_upper',
+        'paired_change_class'
+    ]].round(4).to_string(index=False))
+
+print("\n=== FINAL VALIDATION ===\n")
+
+print("Target projects:", P)
+print("Model evaluations:", len(recent_results))
+print("Prediction records:", len(recent_pred))
+print("Paired project comparisons:", len(project_comparison))
+print("Bootstrap conditions:", len(summary))
+print("Bootstrap repetitions:", B)
+
+print(
+    "Minimum valid curve repetitions:",
+    int(summary[[
+        metric + '_curve_valid'
+        for metric in metric_names
+    ]].min().min())
+)
+
+print(
+    "Convergence warnings:",
+    recent_results['convergence_warning'].sum()
+)
+
+print("Temporal leakage checks: PASSED")
+print("Exact duplicate leakage checks: PASSED")
+print("Identical future test records: VERIFIED")
+
+print("\nAll results saved successfully.")
+
+print("NEO RECENT-HISTORY ROBUSTNESS: COMPLETED")
+
+======================================================================
+ORIGINAL NOTEBOOK CELL INDEX: 86
+EXECUTION COUNT: 10
+======================================================================
+
+import pandas as pd
+import numpy as np
+import hashlib
+import json
+import warnings
+import sklearn
+
+from pathlib import Path
+from google.colab import drive
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import Ridge
+from sklearn.svm import LinearSVR
+from sklearn.exceptions import ConvergenceWarning
+
+drive.mount('/content/drive')
+
+ROOT = Path('/content/drive/MyDrive/ColdStartSPE')
+RESULTS = ROOT / 'results'
+PROCESSED = ROOT / 'data/processed'
+CONFIGS = ROOT / 'configs'
+AUDITS = ROOT / 'audits'
+
+SEED = 42
+
+HISTORY_GRID = [10, 25, 50, 100, 200]
+
+MODELS = [
+    'Median',
+    'TFIDF_Ridge',
+    'TFIDF_SVR',
+    'Embedding_Ridge'
+]
+
+KEYS = [
+    'dataset',
+    'project_id',
+    'model',
+    'history_size',
+    'regime',
+    'source_budget'
+]
+
+DATASETS = {
+    'TAWOS': {
+        'data': 'tawos_primary_candidate.csv',
+        'embeddings': 'sentence_embeddings.npz',
+        'records': 14610,
+        'projects': 12
+    },
+    'NEO': {
+        'data': 'neo_final_dataset.csv',
+        'embeddings': 'neo_sentence_embeddings.npz',
+        'records': 4577,
+        'projects': 6
+    }
+}
+
+# ==========================================
+# 1. LOAD FROZEN PROSPECTIVE MANIFEST
+# ==========================================
+
+audit_path = AUDITS / 'rolling_origin_feasibility.csv'
+
+manifest_path = (
+    CONFIGS / 'rolling_origin_candidate_manifest.csv'
+)
+
+audit = pd.read_csv(audit_path)
+
+manifest = pd.read_csv(
+    manifest_path,
+    dtype={'issue_id': str}
+)
+
+audit['origin'] = pd.to_datetime(
+    audit['origin'],
+    format='mixed',
+    utc=True
+)
+
+assert len(audit) == 90
+assert audit['eligible_all'].sum() == 90
+assert audit['eligible_fixed'].sum() == 42
+
+assert len(manifest) == 340980
+
+assert not manifest.duplicated([
+    'dataset',
+    'target_project',
+    'history_size',
+    'role',
+    'issue_id'
+]).any()
+
+TOTAL_EVALUATIONS = 1944
+
+print("=== PROSPECTIVE ROLLING-ORIGIN EXPERIMENTS ===\n")
+
+print("Candidate origins:", len(audit))
+print("All-source origins:", audit['eligible_all'].sum())
+print("Fixed-source origins:", audit['eligible_fixed'].sum())
+print("Total model evaluations:", TOTAL_EVALUATIONS)
+print("Scikit-learn:", sklearn.__version__)
+
+# ==========================================
+# 2. REPRODUCIBILITY AND CHECKPOINT IDENTITY
+# ==========================================
+
+def file_hash(path):
+
+    return hashlib.sha256(
+        path.read_bytes()
+    ).hexdigest()
+
+
+run_config = {
+    'pipeline_version': 'rolling_v1',
+    'seed': SEED,
+    'history_grid': HISTORY_GRID,
+    'models': MODELS,
+    'sklearn_version': sklearn.__version__,
+    'numpy_version': np.__version__,
+    'pandas_version': pd.__version__,
+    'manifest_sha256': file_hash(manifest_path),
+    'audit_sha256': file_hash(audit_path),
+    'tfidf_max_features': 20000,
+    'tfidf_ngram_range': [1, 2],
+    'tfidf_sublinear_tf': True,
+    'ridge_alpha': 1.0,
+    'ridge_solver': 'lsqr',
+    'svr_C': 1.0,
+    'svr_epsilon': 0.1,
+    'svr_max_iter': 20000,
+    'svr_dual': True,
+    'mixed_training_order': 'target_then_source',
+    'prediction_lower_bound': 0,
+    'dataset_files': {}
+}
+
+for name, cfg in DATASETS.items():
+
+    run_config['dataset_files'][name] = {
+        'data_sha256': file_hash(
+            PROCESSED / cfg['data']
+        ),
+        'embedding_sha256': file_hash(
+            PROCESSED / cfg['embeddings']
+        )
+    }
+
+digest = hashlib.sha256(
+    json.dumps(
+        run_config,
+        sort_keys=True
+    ).encode()
+).hexdigest()[:16]
+
+CHECKPOINTS = (
+    RESULTS / 'rolling_origin_jobs' / digest
+)
+
+CHECKPOINTS.mkdir(
+    parents=True,
+    exist_ok=True
+)
+
+with open(
+    CONFIGS / 'rolling_origin_training_config.json',
+    'w'
+) as f:
+
+    json.dump(
+        {**run_config, 'run_digest': digest},
+        f,
+        indent=2
+    )
+
+print("Run identity:", digest)
+print("Checkpoint directory:", CHECKPOINTS)
+
+# ==========================================
+# 3. ORIGINAL MODEL UTILITIES
+# ==========================================
+
+def normalize_text(value):
+
+    if pd.isna(value):
+        return ''
+
+    return ' '.join(
+        str(value).casefold().split()
+    )
+
+
+def make_hash(title, description):
+
+    text = (
+        normalize_text(title) + '\n' +
+        normalize_text(description)
+    )
+
+    return hashlib.sha256(
+        text.encode('utf-8')
+    ).hexdigest()
+
+
+def training_weights(train, pid, regime):
+
+    weights = np.ones(
+        len(train),
+        dtype=float
+    )
+
+    if regime != 'MIX-BAL':
+        return weights
+
+    mask = train['project_id'].eq(pid).to_numpy()
+
+    counts = train.loc[
+        ~mask, 'project_id'
+    ].value_counts()
+
+    assert mask.sum() > 0
+    assert len(counts) > 0
+
+    weights[mask] = 0.5 / mask.sum()
+
+    weights[~mask] = train.loc[
+        ~mask, 'project_id'
+    ].map(
+        0.5 / (len(counts) * counts)
+    ).to_numpy()
+
+    assert np.isclose(
+        weights[mask].sum(), 0.5
+    )
+
+    assert np.isclose(
+        weights[~mask].sum(), 0.5
+    )
+
+    return weights / weights.mean()
+
+
+def weighted_median(values, weights):
+
+    order = np.argsort(values)
+
+    values = np.asarray(values)[order]
+    weights = np.asarray(weights)[order]
+
+    cumulative = np.cumsum(weights)
+
+    midpoint = weights.sum() / 2
+
+    idx = np.searchsorted(
+        cumulative,
+        midpoint
+    )
+
+    if (
+        idx < len(values) - 1
+        and np.isclose(
+            cumulative[idx],
+            midpoint,
+            rtol=1e-12,
+            atol=1e-12
+        )
+    ):
+
+        return (
+            values[idx] + values[idx + 1]
+        ) / 2
+
+    return values[idx]
+
+
+def fit_predict(
+    train, test, pid, regime,
+    model, embeddings
+):
+
+    y = train['storypoint'].to_numpy(
+        dtype=float
+    )
+
+    w = training_weights(
+        train, pid, regime
+    )
+
+    convergence_warning = False
+
+    if model == 'Median':
+
+        predicted = np.full(
+            len(test),
+            weighted_median(y, w)
+        )
+
+    else:
+
+        if model == 'Embedding_Ridge':
+
+            X_train = embeddings[
+                train['embedding_row'].to_numpy()
+            ]
+
+            X_test = embeddings[
+                test['embedding_row'].to_numpy()
+            ]
+
+        else:
+
+            vectorizer = TfidfVectorizer(
+                max_features=20000,
+                ngram_range=(1, 2),
+                sublinear_tf=True
+            )
+
+            X_train = vectorizer.fit_transform(
+                train['text']
+            )
+
+            X_test = vectorizer.transform(
+                test['text']
+            )
+
+        if model == 'TFIDF_SVR':
+
+            estimator = LinearSVR(
+                C=1.0,
+                epsilon=0.1,
+                max_iter=20000,
+                random_state=SEED,
+                dual=True
+            )
+
+        else:
+
+            estimator = Ridge(
+                alpha=1.0,
+                solver='lsqr'
+            )
+
+        with warnings.catch_warnings(
+            record=True
+        ) as caught:
+
+            warnings.simplefilter(
+                'always',
+                ConvergenceWarning
+            )
+
+            estimator.fit(
+                X_train,
+                y,
+                sample_weight=w
+            )
+
+        convergence_warning = any(
+            issubclass(
+                item.category,
+                ConvergenceWarning
+            )
+            for item in caught
+        )
+
+        predicted = estimator.predict(X_test)
+
+    predicted = np.maximum(
+        predicted,
+        0
+    )
+
+    assert np.isfinite(predicted).all()
+
+    return predicted, convergence_warning
+
+# ==========================================
+# 4. CHECKPOINT VALIDATION
+# ==========================================
+
+def validate_checkpoint(
+    frame, jobs, test, dataset, pid, n
+):
+
+    expected = {
+        (model, regime, budget): len(train)
+        for regime, budget, train in jobs
+        for model in MODELS
+    }
+
+    assert frame['dataset'].eq(dataset).all()
+    assert frame['project_id'].eq(pid).all()
+    assert frame['history_size'].eq(n).all()
+
+    assert not frame.duplicated(
+        KEYS + ['issue_id']
+    ).any()
+
+    observed = set(
+        frame[[
+            'model',
+            'regime',
+            'source_budget'
+        ]].itertuples(index=False, name=None)
+    )
+
+    assert observed == set(expected)
+
+    assert len(frame) == (
+        len(expected) * len(test)
+    )
+
+    assert np.isfinite(
+        frame['predicted']
+    ).all()
+
+    assert frame['predicted'].ge(0).all()
+
+    actual_map = test.set_index(
+        'issue_id'
+    )['storypoint']
+
+    for condition, group in frame.groupby([
+        'model',
+        'regime',
+        'source_budget'
+    ]):
+
+        assert set(group['issue_id']) == set(
+            test['issue_id']
+        )
+
+        assert len(group) == len(test)
+
+        assert group['training_size'].eq(
+            expected[condition]
+        ).all()
+
+        assert np.allclose(
+            group['actual'],
+            actual_map.loc[
+                group['issue_id']
+            ].to_numpy()
+        )
+
+
+def atomic_save(frame, path):
+
+    temporary = path.with_suffix('.tmp')
+
+    frame.to_csv(
+        temporary,
+        index=False
+    )
+
+    temporary.replace(path)
+
+# ==========================================
+# 5. EXECUTE BOTH DATASETS
+# ==========================================
+
+prediction_parts = []
+
+completed = 0
+new_evaluations = 0
+restored_evaluations = 0
+
+for dataset_name, cfg in DATASETS.items():
+
+    print("\n" + "=" * 65)
+    print("DATASET:", dataset_name)
+    print("=" * 65)
+
+    data = pd.read_csv(
+        PROCESSED / cfg['data'],
+        dtype={'issue_id': str},
+        low_memory=False
+    )
+
+    assert len(data) == cfg['records']
+    assert data['issue_id'].is_unique
+
+    data['title'] = data['title'].fillna('')
+    data['description'] = data['description'].fillna('')
+
+    data['text'] = (
+        data['title'] + ' ' +
+        data['description']
+    )
+
+    data['effective_estimation_date'] = pd.to_datetime(
+        data['effective_estimation_date'],
+        format='mixed',
+        utc=True
+    )
+
+    if 'text_hash' not in data.columns:
+
+        data['text_hash'] = [
+            make_hash(t, d)
+            for t, d in zip(
+                data['title'],
+                data['description']
+            )
+        ]
+
+    # Restore existing frozen embeddings.
+
+    with np.load(
+        PROCESSED / cfg['embeddings'],
+        allow_pickle=False
+    ) as saved:
+
+        embeddings = saved['embeddings']
+        embedding_ids = saved['issue_ids'].astype(str)
+
+    assert embeddings.shape == (
+        len(data), 384
+    )
+
+    assert np.isfinite(embeddings).all()
+
+    assert len(set(embedding_ids)) == len(data)
+
+    assert set(embedding_ids) == set(
+        data['issue_id']
+    )
+
+    assert np.allclose(
+        np.linalg.norm(embeddings, axis=1),
+        1.0,
+        atol=1e-4
+    )
+
+    embedding_index = pd.Series(
+        np.arange(len(embedding_ids)),
+        index=embedding_ids
+    )
+
+    data['embedding_row'] = (
+        data['issue_id']
+        .map(embedding_index)
+        .astype(int)
+    )
+
+    data = data.set_index(
+        'issue_id',
+        drop=False
+    )
+
+    current_manifest = manifest.loc[
+        manifest['dataset'].eq(dataset_name)
+    ].copy()
+
+    current_audit = audit.loc[
+        audit['dataset'].eq(dataset_name)
+    ].sort_values([
+        'project_id',
+        'history_size'
+    ])
+
+    assert current_audit[
+        'project_id'
+    ].nunique() == cfg['projects']
+
+    def get_split(pid, n, role):
+
+        ids = current_manifest.loc[
+            current_manifest['target_project'].eq(pid) &
+            current_manifest['history_size'].eq(n) &
+            current_manifest['role'].eq(role)
+        ].sort_values('order')['issue_id']
+
+        return data.loc[ids].copy()
+
+    for row in current_audit.itertuples():
+
+        pid = int(row.project_id)
+        n = int(row.history_size)
+
+        local = get_split(pid, n, 'local')
+        test = get_split(pid, n, 'test')
+        source_all = get_split(pid, n, 'source_all')
+
+        assert len(local) == n
+        assert len(test) == row.test_records
+        assert len(source_all) == row.all_source_records
+
+        assert len(test) >= 100
+        assert len(source_all) > 0
+
+        assert local['project_id'].eq(pid).all()
+        assert test['project_id'].eq(pid).all()
+
+        assert source_all[
+            'project_id'
+        ].ne(pid).all()
+
+        origin = row.origin
+
+        assert local[
+            'effective_estimation_date'
+        ].le(origin).all()
+
+        assert source_all[
+            'effective_estimation_date'
+        ].lt(origin).all()
+
+        assert test[
+            'effective_estimation_date'
+        ].gt(origin).all()
+
+        sources = {'all': source_all}
+
+        if row.eligible_fixed:
+
+            source_fixed = get_split(
+                pid, n, 'source_fixed'
+            )
+
+            assert len(source_fixed) == 2000
+
+            assert set(
+                source_fixed['issue_id']
+            ).issubset(
+                set(source_all['issue_id'])
+            )
+
+            sources['fixed'] = source_fixed
+
+        jobs = [
+            ('LO', 'none', local)
+        ]
+
+        for budget, source in sources.items():
+
+            mixed = pd.concat([
+                local,
+                source
+            ])
+
+            jobs.extend([
+                ('SO', budget, source),
+                ('MIX', budget, mixed),
+                ('MIX-BAL', budget, mixed)
+            ])
+
+        test_ids = set(test['issue_id'])
+        test_hashes = set(test['text_hash'])
+
+        for regime, budget, train in jobs:
+
+            assert train['issue_id'].is_unique
+
+            assert not (
+                set(train['issue_id']) & test_ids
+            )
+
+            assert not (
+                set(train['text_hash']) & test_hashes
+            )
+
+            assert train[
+                'effective_estimation_date'
+            ].le(origin).all()
+
+        checkpoint = CHECKPOINTS / (
+            f'{dataset_name}_p{pid}_n{n}.csv'
+        )
+
+        expected_evaluations = (
+            len(jobs) * len(MODELS)
+        )
+
+        if checkpoint.exists():
+
+            frame = pd.read_csv(
+                checkpoint,
+                dtype={'issue_id': str}
+            )
+
+            validate_checkpoint(
+                frame, jobs, test,
+                dataset_name, pid, n
+            )
+
+            restored_evaluations += (
+                expected_evaluations
+            )
+
+            status = 'RESTORED'
+
+        else:
+
+            parts = []
+
+            actual = test[
+                'storypoint'
+            ].to_numpy(dtype=float)
+
+            for regime, budget, train in jobs:
+
+                for model in MODELS:
+
+                    predicted, warning = fit_predict(
+                        train,
+                        test,
+                        pid,
+                        regime,
+                        model,
+                        embeddings
+                    )
+
+                    parts.append(pd.DataFrame({
+                        'dataset': dataset_name,
+                        'project_id': pid,
+                        'model': model,
+                        'history_size': n,
+                        'regime': regime,
+                        'source_budget': budget,
+                        'origin': origin,
+                        'training_size': len(train),
+                        'test_size': len(test),
+                        'issue_id':
+                            test['issue_id'].to_numpy(),
+                        'actual': actual,
+                        'predicted': predicted,
+                        'absolute_error':
+                            np.abs(actual - predicted),
+                        'convergence_warning': warning
+                    }))
+
+            frame = pd.concat(
+                parts,
+                ignore_index=True
+            )
+
+            validate_checkpoint(
+                frame, jobs, test,
+                dataset_name, pid, n
+            )
+
+            atomic_save(
+                frame,
+                checkpoint
+            )
+
+            new_evaluations += (
+                expected_evaluations
+            )
+
+            status = 'COMPLETED'
+
+        prediction_parts.append(frame)
+
+        completed += expected_evaluations
+
+        print(
+            f"{status} | {dataset_name} "
+            f"| Project {pid} | n={n} "
+            f"| Progress: {completed}/{TOTAL_EVALUATIONS}",
+            flush=True
+        )
+
+# ==========================================
+# 6. CONSOLIDATE RESULTS
+# ==========================================
+
+predictions = pd.concat(
+    prediction_parts,
+    ignore_index=True
+)
+
+assert not predictions.duplicated(
+    KEYS + ['issue_id']
+).any()
+
+predictions['absolute_error'] = np.abs(
+    predictions['actual'] -
+    predictions['predicted']
+)
+
+results = predictions.groupby(
+    KEYS,
+    as_index=False
+).agg(
+    training_size=('training_size', 'first'),
+    test_size=('issue_id', 'size'),
+    mae=('absolute_error', 'mean'),
+    mdae=('absolute_error', 'median'),
+    convergence_warning=(
+        'convergence_warning', 'max'
+    )
+)
+
+assert completed == TOTAL_EVALUATIONS
+assert len(results) == TOTAL_EVALUATIONS
+
+expected_prediction_count = int(
+    (
+        audit['test_records'] *
+        (
+            16 +
+            12 * audit['eligible_fixed'].astype(int)
+        )
+    ).sum()
+)
+
+assert len(predictions) == expected_prediction_count
+
+assert results.loc[
+    results['regime'].eq('LO')
+].shape[0] == 360
+
+assert results.loc[
+    results['source_budget'].eq('all')
+].shape[0] == 1080
+
+assert results.loc[
+    results['source_budget'].eq('fixed')
+].shape[0] == 504
+
+# ==========================================
+# 7. PAIRED TRANSFER GAINS
+# ==========================================
+
+lo = results.loc[
+    results['regime'].eq('LO'),
+    [
+        'dataset',
+        'project_id',
+        'model',
+        'history_size',
+        'mae',
+        'mdae'
+    ]
+].rename(columns={
+    'mae': 'lo_mae',
+    'mdae': 'lo_mdae'
+})
+
+gains = results.loc[
+    results['regime'].isin([
+        'MIX', 'MIX-BAL'
+    ])
+].merge(
+    lo,
+    on=[
+        'dataset',
+        'project_id',
+        'model',
+        'history_size'
+    ],
+    validate='many_to_one'
+)
+
+gains['absolute_gain'] = (
+    gains['lo_mae'] - gains['mae']
+)
+
+gains['gain_pct'] = np.divide(
+    100 * gains['absolute_gain'],
+    gains['lo_mae'],
+    out=np.full(len(gains), np.nan),
+    where=gains['lo_mae'].to_numpy() > 0
+)
+
+gains['mdae_absolute_gain'] = (
+    gains['lo_mdae'] - gains['mdae']
+)
+
+assert len(gains) == 1056
+
+assert gains.loc[
+    gains['source_budget'].eq('all')
+].shape[0] == 720
+
+assert gains.loc[
+    gains['source_budget'].eq('fixed')
+].shape[0] == 336
+
+# ==========================================
+# 8. SOURCE-ONLY COLD-START COMPARISON
+# ==========================================
+
+source_only = results.loc[
+    results['regime'].eq('SO')
+].merge(
+    lo,
+    on=[
+        'dataset',
+        'project_id',
+        'model',
+        'history_size'
+    ],
+    validate='many_to_one'
+)
+
+source_only['absolute_gain_vs_lo'] = (
+    source_only['lo_mae'] -
+    source_only['mae']
+)
+
+source_only['gain_pct_vs_lo'] = np.divide(
+    100 * source_only['absolute_gain_vs_lo'],
+    source_only['lo_mae'],
+    out=np.full(len(source_only), np.nan),
+    where=source_only['lo_mae'].to_numpy() > 0
+)
+
+assert len(source_only) == 528
+
+# ==========================================
+# 9. SAVE FINAL RESULTS
+# ==========================================
+
+outputs = {
+    'rolling_origin_predictions.csv':
+        predictions,
+
+    'rolling_origin_results.csv':
+        results,
+
+    'rolling_origin_transfer_gains.csv':
+        gains,
+
+    'rolling_origin_source_only_comparison.csv':
+        source_only
+}
+
+for filename, frame in outputs.items():
+
+    atomic_save(
+        frame,
+        RESULTS / filename
+    )
+
+# ==========================================
+# 10. FINAL REPORT
+# ==========================================
+
+print("\n=== EVALUATIONS BY DATASET AND REGIME ===\n")
+
+print(pd.crosstab(
+    results['dataset'],
+    [
+        results['source_budget'],
+        results['regime']
+    ]
+).to_string())
+
+print("\n=== PROSPECTIVE LOCAL LEARNING CURVES ===\n")
+
+print(
+    results.loc[
+        results['regime'].eq('LO')
+    ].pivot_table(
+        index=['dataset', 'model'],
+        columns='history_size',
+        values='mae',
+        aggfunc='median'
+    ).round(4).to_string()
+)
+
+print("\n=== ALL-SOURCE MEDIAN TRANSFER GAINS (%) ===\n")
+
+print(
+    gains.loc[
+        gains['source_budget'].eq('all')
+    ].pivot_table(
+        index=['dataset', 'model', 'regime'],
+        columns='history_size',
+        values='gain_pct',
+        aggfunc='median'
+    ).round(3).to_string()
+)
+
+print("\n=== FIXED-BUDGET PROJECT COVERAGE ===\n")
+
+print(
+    gains.loc[
+        gains['source_budget'].eq('fixed')
+    ].groupby([
+        'dataset',
+        'history_size'
+    ])['project_id'].nunique().to_string()
+)
+
+# Restrict fixed-budget descriptive curves
+# to projects supporting every history size.
+
+full_grid = audit.groupby([
+    'dataset',
+    'project_id'
+])['eligible_fixed'].all().reset_index()
+
+full_grid = full_grid.loc[
+    full_grid['eligible_fixed'],
+    ['dataset', 'project_id']
+]
+
+fixed_common = gains.loc[
+    gains['source_budget'].eq('fixed')
+].merge(
+    full_grid,
+    on=['dataset', 'project_id'],
+    validate='many_to_one'
+)
+
+assert len(fixed_common) == 280
+
+atomic_save(
+    fixed_common,
+    RESULTS /
+    'rolling_origin_fixed_common_projects.csv'
+)
+
+print("\n=== FIXED-BUDGET COMMON-PROJECT GAINS (%) ===\n")
+
+print(
+    fixed_common.pivot_table(
+        index=['dataset', 'model', 'regime'],
+        columns='history_size',
+        values='gain_pct',
+        aggfunc='median'
+    ).round(3).to_string()
+)
+
+print("\n=== FINAL VALIDATION ===\n")
+
+print("Target projects:", audit.groupby([
+    'dataset', 'project_id'
+]).ngroups)
+
+print("Prospective origins:", len(audit))
+print("Completed evaluations:", len(results))
+print("New evaluations:", new_evaluations)
+print("Restored evaluations:", restored_evaluations)
+print("Prediction records:", len(predictions))
+print("Paired mixed transfer comparisons:", len(gains))
+print("Source-only comparisons:", len(source_only))
+
+print(
+    "Undefined relative mixed gains:",
+    gains['gain_pct'].isna().sum()
+)
+
+print(
+    "Undefined source-only gains:",
+    source_only['gain_pct_vs_lo'].isna().sum()
+)
+
+print(
+    "Convergence warnings:",
+    results['convergence_warning'].sum()
+)
+
+print("Temporal leakage checks: PASSED")
+print("Exact duplicate leakage checks: PASSED")
+print("Checkpoint validation: PASSED")
+
+print("\nAll results saved successfully.")
+
+print("ROLLING-ORIGIN EXPERIMENTS: COMPLETED")
+
